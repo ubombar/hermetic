@@ -1,0 +1,127 @@
+# Hermetic implementation design
+
+How Hermetic is implemented. Read `docs/README.md` and `docs/REQUIREMENTS.md` first; requirement identifiers refer to the latter. Where this document is silent, choose the simplest implementation that satisfies the requirements and record the choice in section 9.
+
+## 1. Technology
+
+| Concern | Choice |
+|---|---|
+| Language | Python 3.13+, one package `hermetic`, one console script `hermetic`. |
+| Installation | `uv tool install --editable .` from this repository. |
+| Dependencies | PyYAML only. Tests: pytest. Lint: ruff. |
+| Command line | `argparse`. |
+| External tools | `uv`, `git` (only in `hermetic new`), `claude` (only in `hermetic start`), through `subprocess`. |
+| Locking | `fcntl.flock` on `.hermetic/lock`. |
+
+## 2. Modules
+
+| Module | Responsibility |
+|---|---|
+| `errors.py` | `HermeticError(message, hint=None)`. The CLI prints `error:` and `hint:` and exits 1. |
+| `names.py` | Task name rule; validation of relative paths (no `..`, no leading `/`, no empty parts, no control characters). |
+| `project.py` | `Project`: the root and every path under `.hermetic/` (the only place paths are built). Finding the root: `HERMETIC_ROOT` when `HERMETIC_TASK` is set, otherwise search upwards from the working directory. Lock context manager. |
+| `config.py` | Loads and validates `.hermetic.yml`. |
+| `fsutil.py` | Atomic text write; copy a tree without following symlinks, with an exclusion list; delete a tree including read-only ones; make a tree read-only or writable; SHA-256 of a file; hash every file of a tree. |
+| `manifest.py` | Parses and validates `manifest.yml` into `Manifest(description, methodology, inputs, outputs)`. |
+| `meta.py` | Reads and writes `meta.yml` (`Meta` dataclass, atomic write). Status constants and allowed transitions. |
+| `templates/` | Workspace template, fixed `CLAUDE.md` rules, `COORDINATOR.md`, `.hermetic.yml` template. |
+| `settings.py` | Generates a task's `claude-settings.json` (section 5). |
+| `links.py` | Refreshes `.docs` and `.tasks/` in every non-frozen workspace and regenerates their settings files. |
+| `run.py` | The run (section 4). |
+| `commands.py` | One function per command; enforces agent restrictions (FR-AG-1, FR-AG-2). |
+| `cli.py` | Argument parsing, output formatting, error printing. The only module that prints. |
+
+## 3. Command behaviour
+
+| Command | Steps |
+|---|---|
+| `init` | Create files and folders if missing (FR-INIT-1); add the import line to `CLAUDE.md` (FR-INIT-2). |
+| `new` | Under the lock: validate; copy the template into `workspace/` (dotfiles stored without the dot in `templates/workspace/`); write `CLAUDE.md` (brief + fixed rules); `uv lock` in the workspace; `git init`, `git add -A`, `git commit -m "Initial workspace"` with a repository-local identity `hermetic agent (<task>)` / `<task>@hermetic.local`; write `meta.yml`; refresh links (which writes the settings file). |
+| `start` | Check status; `os.execvpe("claude", [...], env)` in the workspace (FR-START-1). |
+| `run` | Section 4. |
+| `fail` | Under the lock: check status; update `meta.yml`; freeze. |
+| `accept` / `reject` | Under the lock: check status is `ready`; update `meta.yml`; freeze; `accept` then refreshes links. |
+| `share` / `unshare` | Under the lock: check `accepted`; make `meta.yml` writable, update `shared`, make it read-only again; refresh links. |
+| `status` | Read every `meta.yml`; print a table or one task's details. |
+
+Freezing: `chmod` every directory to `0555` and every file to `0444` (`a-w`), without following symlinks; symlinks are left as they are.
+
+## 4. The run
+
+1. Resolve the task (FR-AG-1) and check its status. Take the lock for the whole run; runs of the same project are therefore serial, which is acceptable for the first version.
+2. Parse and validate the manifest; check required files.
+3. Resolve inputs. For `.docs/<rest>` the source is `.hermetic/docs/<rest>`. For `.tasks/<t>/<rest>` the source is `.hermetic/tasks/<t>/<rest>`, and `<t>` must be accepted and shared. The source must exist; it is resolved with `os.path.realpath` and must remain inside `.hermetic/docs/` or `.hermetic/tasks/<t>/` respectively.
+4. Snapshot: delete `code/`, copy the workspace into it with the exclusions of FR-RUN-4, without following symlinks (symlinks are copied as symlinks). Hash every regular file.
+5. Read the git commit, if any, from `workspace/.git/HEAD` and the ref it names (`refs/...` file or `packed-refs`), without running git. Uncommitted changes cannot be detected without git and are not recorded.
+6. Create a temporary directory with `tempfile.mkdtemp(prefix="hermetic-run-")`. Copy the snapshot into `<tmp>/work/`. For each input, create its parent directories in `<tmp>/work/` and a symlink at the declared path pointing to the source. Create `<tmp>/out/`.
+7. Run `uv sync --locked --no-install-project` in `<tmp>/work/` with `UV_PROJECT_ENVIRONMENT=<tmp>/venv`. If it fails, the run fails.
+8. Run `<tmp>/venv/bin/python main.py` in `<tmp>/work/` with `HERMETIC_OUT_DIR=<tmp>/out`, `HERMETIC_TASK` removed from the environment. Stream stdout and stderr to the terminal and to `run.log` (both streams merged).
+9. Evaluate the outputs (FR-RUN-7). On success, replace `artifacts/` with copies of the declared outputs at their declared relative paths and hash them. On failure, empty `artifacts/` and record the cause in `run.log` and `meta.yml`.
+10. Record versions: `python --version` of the environment, `uv --version`, `platform.mac_ver()`.
+11. Write `meta.yml` (atomically): `run` with `started`, `finished`, `exit_code`, `success`, `failure`, `started_by` (`agent` if `HERMETIC_TASK` is set, else `coordinator`), `git_commit`, `code` (path → hash), `inputs` (path → list of file hashes), `outputs` (path, size, hash), `environment`; plus `description` and `methodology`; and the new status.
+12. Delete the temporary directory. Print a summary: success or failure, artifacts list, where the log is.
+
+## 5. Task settings file
+
+Generated as JSON. `W` is the realpath of the workspace, `H` the realpath of `.hermetic`; absolute paths in rules are written `//` followed by the path without its leading `/`.
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": ["hermetic run:*", "hermetic fail:*"],
+    "network": { "allowedDomains": ["<allowed_domains>"] }
+  },
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Read(//H/tasks/**)", "Read(//H/docs/**)",
+      "Bash(hermetic run:*)", "Bash(hermetic fail:*)", "Bash(hermetic status:*)"
+    ],
+    "deny": [
+      "Edit(//W/.claude/**)", "Edit(//W/.tasks/**)", "Edit(//W/.docs/**)",
+      "Edit(//H/docs/**)",
+      "Edit(//H/tasks/<every other task>/**)",
+      "Edit(//H/tasks/<task>/meta.yml)", "Edit(//H/tasks/<task>/claude-settings.json)",
+      "Edit(//H/tasks/<task>/code/**)", "Edit(//H/tasks/<task>/artifacts/**)",
+      "Edit(//H/tasks/<task>/run.log)"
+    ]
+  }
+}
+```
+
+Do not deny `Edit(//H/tasks/**)`: the workspace is inside it and deny rules have no exceptions. These keys were verified with Claude Code 2.1.287 (see section 9).
+
+## 6. Templates
+
+| Template | Contents |
+|---|---|
+| `workspace/main.py` | Reads `HERMETIC_OUT_DIR` (default `out`), creates it, writes `hello.txt`. |
+| `workspace/manifest.yml` | Description, methodology placeholders, no inputs, output `hello.txt`. |
+| `workspace/pyproject.toml` | `name = "<task>"`, `version = "0.1.0"`, `requires-python = ">=3.13"`, no dependencies. |
+| `workspace/python-version` | `3.13` |
+| `workspace/gitignore` | `out/`, `.venv/`, `.tasks`, `.docs`, `__pycache__/` |
+| `claude_rules.md` | The fixed rules of README 6.3, appended to the brief in the workspace's `CLAUDE.md`. |
+| `COORDINATOR.md` | README 6.5. |
+| `hermetic.yml` | Both settings with comments. |
+
+## 7. Tests
+
+- Unit tests per module in `tests/`.
+- End-to-end tests in temporary directories: AS-1 to AS-6 with real `uv` and `git` (no network needed: the template has no dependencies).
+- Settings generation is tested by comparing the generated JSON; AS-7 to AS-9 are checked manually with the researcher.
+
+## 8. Implementation plan
+
+One phase: implement all modules and tests, review, fix, then run AS-1 to AS-6 automatically and AS-7 to AS-9 with the researcher.
+
+## 9. Decisions and experiment results
+
+| Date | Item | Decision or result |
+|---|---|---|
+| 2026-12-03 | Sandbox experiment (Claude Code 2.1.287) | Sandbox blocks writes outside the workspace for Bash and child processes, including through symlinks and `chmod`. Settings must be passed with `--settings`; workspace settings are partly ignored in untrusted folders. `allowUnsandboxedCommands: false` is required because the model otherwise retries blocked commands outside the sandbox. `excludedCommands` plus an allow rule lets `hermetic run` run unsandboxed while combined commands are forced back into the sandbox. Network is blocked by default and needs `allowedDomains`. |
+| 2026-12-03 | Run confinement | Runs are not confined (no Docker, no `sandbox-exec`), by the researcher's decision for the first version. |
+| 2026-12-03 | Task identity for agents | `hermetic start` sets `HERMETIC_TASK` and `HERMETIC_ROOT`; commands never infer the task from the working directory, which the agent controls. |
