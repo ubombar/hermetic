@@ -1,0 +1,5 @@
+out/
+.venv/
+.tasks
+.docs
+__pycache__/

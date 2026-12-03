@@ -1,0 +1,8 @@
+# Keep this file valid: `hermetic run` reads it.
+description: TODO one or two sentences on what this task produces.
+methodology: TODO how the result is computed.
+# Paths under .tasks/<task>/ or .docs/ that main.py reads.
+inputs: []
+# Paths relative to $HERMETIC_OUT_DIR that main.py writes. A trailing / marks a directory.
+outputs:
+  - hello.txt
