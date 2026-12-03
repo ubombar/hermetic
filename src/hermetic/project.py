@@ -2,7 +2,7 @@
 
 import fcntl
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,15 +104,54 @@ class Project:
         return task
 
     @contextmanager
-    def lock(self) -> Iterator[None]:
-        """Hold an exclusive lock on `.hermetic/lock` (SR-4)."""
-        fd = os.open(self.lock_file, os.O_RDWR | os.O_CREAT, 0o644)
+    def lock(
+        self, holder: str = "hermetic", on_wait: Callable[[str], None] | None = None
+    ) -> Iterator[None]:
+        """Hold an exclusive lock on `.hermetic/lock` (SR-4).
+
+        If another command holds it, `on_wait` is called with that command's description
+        (written into the lock file by its holder) before blocking.
+        """
+        fd = os.open(self.lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if on_wait is not None:
+                    on_wait(_read_holder(fd))
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, f"{holder} (pid {os.getpid()})\n".encode(), 0)
+            try:
+                yield
+            finally:
+                os.ftruncate(fd, 0)
+                fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
+
+    def lock_is_held(self) -> bool:
+        """Whether some process currently holds the project lock."""
+        try:
+            fd = os.open(self.lock_file, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True  # cannot tell; never claim that a live run was interrupted
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        else:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        finally:
+            os.close(fd)
+
+
+def _read_holder(fd: int) -> str:
+    text = os.pread(fd, 200, 0).decode(errors="replace").strip()
+    return text or "unknown command"
 
 
 def is_project_root(path: Path) -> bool:

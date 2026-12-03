@@ -21,6 +21,7 @@ def test_settings_exact_json_fr_ag_3(project):
 
     h = "/" + os.path.realpath(project.root / ".hermetic")
     w = h + "/tasks/mine/workspace"
+    r = "/" + os.path.realpath(project.root)
     assert h.startswith("//") and not h.startswith("///")
     expected = {
         "sandbox": {
@@ -45,6 +46,10 @@ def test_settings_exact_json_fr_ag_3(project):
                 f"Edit({w}/.tasks/**)",
                 f"Edit({w}/.docs/**)",
                 f"Edit({h}/docs/**)",
+                f"Edit({r}/CLAUDE.md)",
+                f"Edit({r}/.hermetic.yml)",
+                f"Edit({h}/COORDINATOR.md)",
+                f"Edit({h}/lock)",
                 f"Edit({h}/tasks/alpha/**)",
                 f"Edit({h}/tasks/zeta/**)",
                 f"Edit({h}/tasks/mine/meta.yml)",

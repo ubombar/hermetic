@@ -19,10 +19,10 @@ def atomic_write_text(path: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            os.fchmod(fh.fileno(), 0o644)
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except BaseException:
         if os.path.lexists(tmp):
@@ -67,14 +67,23 @@ def copy_entry(source: Path, target: Path) -> None:
         os.symlink(os.readlink(source), target)
     elif stat.S_ISREG(mode):
         shutil.copy2(source, target, follow_symlinks=False)
-        os.chmod(target, stat.S_IMODE(mode) | stat.S_IWUSR)
+        lchmod(target, stat.S_IMODE(mode) | stat.S_IWUSR)
+
+
+def lchmod(path: str | Path, mode: int) -> None:
+    """chmod that never follows a symbolic link; links themselves are left as they are."""
+    try:
+        os.chmod(path, mode, follow_symlinks=False)
+    except NotImplementedError:  # platforms without lchmod (Linux)
+        if not os.path.islink(path):
+            os.chmod(path, mode)
 
 
 def _chmod_tree(path: Path, change: Callable[[int], int]) -> None:
     def apply(p: str) -> None:
         mode = os.lstat(p).st_mode
         if not stat.S_ISLNK(mode):
-            os.chmod(p, change(stat.S_IMODE(mode)))
+            lchmod(p, change(stat.S_IMODE(mode)))
 
     if not os.path.lexists(path):
         return
@@ -92,7 +101,7 @@ def make_read_only(path: Path, recursive: bool = True) -> None:
     if recursive:
         _chmod_tree(path, lambda mode: mode & ~WRITE_BITS)
     elif os.path.lexists(path) and not os.path.islink(path):
-        os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) & ~WRITE_BITS)
+        lchmod(path, stat.S_IMODE(os.lstat(path).st_mode) & ~WRITE_BITS)
 
 
 def make_writable(path: Path, recursive: bool = True) -> None:
@@ -100,18 +109,62 @@ def make_writable(path: Path, recursive: bool = True) -> None:
     if recursive:
         _chmod_tree(path, lambda mode: mode | stat.S_IWUSR)
     elif os.path.lexists(path) and not os.path.islink(path):
-        os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IWUSR)
+        lchmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IWUSR)
 
 
 def remove_tree(path: Path) -> None:
-    """Delete a file, link or directory tree, including read-only ones. Missing is fine."""
-    if not os.path.lexists(path):
+    """Delete a file, link or directory tree, including read-only ones. Missing is fine.
+
+    The entry is examined with lstat right before removal; links are removed, never followed.
+    """
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
         return
-    if os.path.islink(path) or not os.path.isdir(path):
+    if not stat.S_ISDIR(mode):
         os.unlink(path)
         return
     make_writable(path)
     shutil.rmtree(path)
+
+
+def read_small_file(path: Path, limit: int) -> bytes | None:
+    """Read a regular file of at most `limit` bytes without following a final link or
+    blocking on FIFOs and devices; None if it is anything else or cannot be read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        data = os.read(fd, limit + 1)
+        return data if len(data) <= limit else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def find_links(root: Path, exclude: Exclude | None = None) -> dict[str, str]:
+    """Every symbolic link under `root` (not followed), relative POSIX path -> link target."""
+    found: dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        rel_dir = os.path.relpath(dirpath, root)
+        rel_dir = "" if rel_dir == "." else rel_dir
+        kept = []
+        for name in sorted(dirnames) + sorted(filenames):
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            if exclude and exclude(rel):
+                continue
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                found[rel] = os.readlink(full)
+            elif name in dirnames:
+                kept.append(name)
+        dirnames[:] = kept
+    return dict(sorted(found.items()))
 
 
 def sha256_file(path: Path) -> str:

@@ -18,5 +18,12 @@ You are the agent of the Hermetic task `{{task}}`. These rules are fixed.
   again until it succeeds. Then message the `hermetic` session that task `{{task}}` is ready.
 - **If the goal cannot be reached**, run `hermetic fail --reason "<why>"` and message the
   `hermetic` session.
+- **Run `hermetic run` and `hermetic fail` as standalone commands**: never chained with
+  `&&` or `;`, piped, redirected, or prefixed with `cd`. Combined, they are forced into your
+  sandbox and fail.
+- **Runs can be long.** Use the longest Bash timeout, or run `hermetic run` in the
+  background, and check the result with `hermetic status`. An interrupted run is recorded
+  as failed; just run it again.
+- `hermetic status` shows your own task: status, last run and artifacts.
 - **Never retry indefinitely.** After a few failed attempts with the same problem, stop and
   report it instead.

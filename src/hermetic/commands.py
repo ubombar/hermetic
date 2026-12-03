@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from importlib import resources
@@ -45,6 +46,7 @@ class Context:
 
     cwd: Path
     env: Mapping[str, str]
+    notify: Callable[[str], None] = field(default=lambda message: None)
 
     @property
     def agent_task(self) -> str | None:
@@ -53,6 +55,7 @@ class Context:
 
 @dataclass(frozen=True)
 class StartPlan:
+    task: str
     argv: list[str]
     env: dict[str, str]
     cwd: Path
@@ -107,6 +110,15 @@ def resolve_task(ctx: Context, project: Project, given: str | None) -> str:
             "a task name is required", hint="name the task, e.g. 'hermetic run demo'"
         )
     return project.require_task(given)
+
+
+def locked(ctx: Context, project: Project, command: str, task: str = ""):
+    """The project lock, announcing through `ctx.notify` when another command holds it."""
+    holder = " ".join(p for p in ("hermetic", command, task) if p)
+    return project.lock(
+        holder=holder,
+        on_wait=lambda other: ctx.notify(f"waiting for another hermetic command ({other})"),
+    )
 
 
 def open_project(ctx: Context) -> tuple[Project, Config]:
@@ -179,7 +191,7 @@ def new(ctx: Context, task: str, brief: str | None = None, runner: Runner = subp
     refuse_agent(ctx, "new")
     validate_task_name(task)
     project, config = open_project(ctx)
-    with project.lock():
+    with locked(ctx, project, "new", task):
         if os.path.lexists(project.task_dir(task)):
             raise HermeticError(f"task {task!r} already exists", hint="choose another name")
         project.tasks_dir.mkdir(parents=True, exist_ok=True)
@@ -234,7 +246,7 @@ def plan_start(ctx: Context, task: str | None) -> StartPlan:
     """FR-START-1: refuse final tasks, refresh links and settings, build the command."""
     project, config = open_project(ctx)
     name = resolve_task(ctx, project, task)
-    with project.lock():
+    with locked(ctx, project, "start", name):
         check_transition(read_meta(project.meta_file(name)), "start")
         links.refresh(project, config)
     argv = [
@@ -247,11 +259,22 @@ def plan_start(ctx: Context, task: str | None) -> StartPlan:
         config.model,
     ]
     env = {**ctx.env, ENV_TASK: name, ENV_ROOT: str(project.root)}
-    return StartPlan(argv, env, project.workspace(name))
+    return StartPlan(name, argv, env, project.workspace(name))
 
 
-def start(ctx: Context, task: str | None, exec_fn: ExecFn = default_exec) -> StartPlan:
+def start(
+    ctx: Context,
+    task: str | None,
+    exec_fn: ExecFn = default_exec,
+    isatty: Callable[[], bool] = lambda: sys.stdin.isatty(),
+) -> StartPlan:
     plan = plan_start(ctx, task)
+    if not isatty():
+        raise HermeticError(
+            "'hermetic start' needs an interactive terminal (stdin is not a TTY)",
+            hint=f"the researcher runs 'hermetic start {plan.task}' in a terminal; "
+            "sessions must not run it",
+        )
     exec_fn(plan)
     return plan
 
@@ -259,7 +282,7 @@ def start(ctx: Context, task: str | None, exec_fn: ExecFn = default_exec) -> Sta
 def run_task(ctx: Context, task: str | None, echo: run.Echo) -> run.RunOutcome:
     project, _config = open_project(ctx)
     name = resolve_task(ctx, project, task)
-    with project.lock():
+    with locked(ctx, project, "run", name):
         return run.execute(project, name, ctx.env, echo)
 
 
@@ -268,7 +291,7 @@ def _decide(ctx: Context, task: str | None, command: str, status: str, reason: s
     name = resolve_task(ctx, project, task)
     if reason is not None and not reason.strip():
         raise HermeticError("the reason must not be empty", hint='pass --reason "<why>"')
-    with project.lock():
+    with locked(ctx, project, command, name):
         meta = read_meta(project.meta_file(name))
         check_transition(meta, command)
         meta.status = status
@@ -306,7 +329,7 @@ def set_shared(ctx: Context, task: str, shared: bool) -> Meta:
     refuse_agent(ctx, "share" if shared else "unshare")
     project, config = open_project(ctx)
     name = resolve_task(ctx, project, task)
-    with project.lock():
+    with locked(ctx, project, "share" if shared else "unshare", name):
         meta = read_meta(project.meta_file(name))
         check_transition(meta, "share" if shared else "unshare")
         meta.shared = shared
@@ -315,10 +338,27 @@ def set_shared(ctx: Context, task: str, shared: bool) -> Meta:
     return meta
 
 
+INTERRUPTED = "interrupted: the run ended without recording a result"
+
+
+def mark_stale_runs(project: Project, metas: list[Meta]) -> list[Meta]:
+    """Show an in-progress run as interrupted when no hermetic command holds the lock.
+
+    Only the returned copies change; `meta.yml` is fixed by the next run of the task.
+    """
+    if not any(m.run and m.run.get("in_progress") for m in metas) or project.lock_is_held():
+        return metas
+    for m in metas:
+        if m.run and m.run.get("in_progress"):
+            m.run = {**m.run, "in_progress": False, "success": False, "failure": INTERRUPTED}
+    return metas
+
+
 def status(ctx: Context, task: str | None) -> tuple[Project, list[Meta]]:
     """FR-STATUS-1: every task, or one task (always the own task in a task session)."""
     project = find_project(ctx.cwd, ctx.env)
     if task is None and not ctx.agent_task:
-        return project, [read_meta(project.meta_file(t)) for t in project.task_names()]
-    name = resolve_task(ctx, project, task)
-    return project, [read_meta(project.meta_file(name))]
+        names = project.task_names()
+    else:
+        names = [resolve_task(ctx, project, task)]
+    return project, mark_stale_runs(project, [read_meta(project.meta_file(t)) for t in names])

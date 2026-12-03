@@ -2,21 +2,34 @@
 
 import os
 import platform
+import re
+import signal
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
 from hermetic.errors import HermeticError
-from hermetic.fsutil import copy_entry, copy_tree, hash_tree, remove_tree, sha256_file
+from hermetic.fsutil import (
+    copy_entry,
+    copy_tree,
+    find_links,
+    hash_tree,
+    read_small_file,
+    remove_tree,
+    sha256_file,
+)
 from hermetic.manifest import Input, Manifest, Output, load_manifest
 from hermetic.meta import (
     ACCEPTED,
     READY,
     WORKING,
+    Meta,
     check_transition,
     now_utc,
     read_meta,
@@ -111,28 +124,77 @@ def resolve_inputs(project: Project, task: str, manifest: Manifest) -> list[Reso
     return resolved
 
 
+GIT_FILE_LIMIT = 4096
+PACKED_REFS_LIMIT = 1 << 20
+REF_RE = re.compile(r"refs/[A-Za-z0-9._/-]+")
+COMMIT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _git_text(path: Path, limit: int) -> str | None:
+    data = read_small_file(path, limit)
+    return None if data is None else data.decode("ascii", errors="replace")
+
+
+def _commit(value: str | None) -> str | None:
+    value = (value or "").strip()
+    return value if COMMIT_RE.fullmatch(value) else None
+
+
 def read_git_commit(workspace: Path) -> str | None:
-    """SR-3: read HEAD's commit from `.git` files without running git."""
+    """SR-3: read HEAD's commit from `.git` files without running git.
+
+    Only small regular files are read (no links, FIFOs or devices); the ref named by HEAD
+    must look like `refs/...` without '..'; the result must be a 40 or 64 digit hex hash.
+    """
     git = workspace / ".git"
     try:
-        head = (git / "HEAD").read_text().strip()
+        if not stat.S_ISDIR(os.lstat(git).st_mode):
+            return None
     except OSError:
         return None
+    head = _git_text(git / "HEAD", GIT_FILE_LIMIT)
+    if head is None:
+        return None
+    head = head.strip()
     if not head.startswith("ref:"):
-        return head or None
+        return _commit(head)
     ref = head[4:].strip()
-    try:
-        return (git / ref).read_text().strip() or None
-    except OSError:
-        pass
-    try:
-        for line in (git / "packed-refs").read_text().splitlines():
-            parts = line.split()
-            if len(parts) == 2 and parts[1] == ref:
-                return parts[0]
-    except OSError:
-        pass
+    if not REF_RE.fullmatch(ref) or ".." in ref:
+        return None
+    loose = _commit(_git_text(git / ref, GIT_FILE_LIMIT))
+    if loose:
+        return loose
+    packed = _git_text(git / "packed-refs", PACKED_REFS_LIMIT) or ""
+    for line in packed.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == ref:
+            return _commit(parts[0])
     return None
+
+
+def check_workspace_links(workspace: Path) -> dict[str, str]:
+    """Refuse links that are absolute or lead outside the workspace; return the others."""
+    real_ws = os.path.realpath(workspace)
+    links = find_links(workspace, snapshot_exclude)
+    hint = (
+        "copy the file into the workspace, or declare data under .tasks/ or .docs/ as an "
+        "input in manifest.yml and read it at that path"
+    )
+    for rel, target in links.items():
+        if os.path.isabs(target):
+            raise HermeticError(f"workspace link {rel!r} -> {target!r} is absolute", hint=hint)
+        if not _inside(os.path.realpath(workspace / rel), real_ws):
+            raise HermeticError(
+                f"workspace link {rel!r} -> {target!r} leads outside the workspace", hint=hint
+            )
+    return links
+
+
+def code_record(code: Path) -> dict[str, str]:
+    """Hash of every regular file of the snapshot, and 'link -> target' for every link."""
+    record = dict(hash_tree(code))
+    record.update({rel: f"link -> {target}" for rel, target in find_links(code).items()})
+    return dict(sorted(record.items()))
 
 
 def check_outputs(out_dir: Path, outputs: list[Output]) -> str | None:
@@ -214,8 +276,62 @@ def environment_versions(python: Path) -> dict[str, Any]:
     }
 
 
-def _stream(argv: list[str], cwd: Path, env: Mapping[str, str], log: IO[str], echo: Echo) -> int:
-    """Run a command, sending merged stdout and stderr to the terminal and the log."""
+class RunInterrupted(BaseException):
+    """Raised in the main thread when SIGTERM, SIGHUP or SIGINT arrives during a run."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(signum)
+        self.name = signal.Signals(signum).name
+
+
+INTERRUPT_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+@contextmanager
+def signals_to_exception() -> Iterator[None]:
+    """Turn the first interrupting signal into RunInterrupted; ignore repeats during cleanup."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    fired: list[int] = []
+
+    def handler(signum: int, _frame: object) -> None:
+        if not fired:
+            fired.append(signum)
+            raise RunInterrupted(signum)
+
+    previous = {s: signal.signal(s, handler) for s in INTERRUPT_SIGNALS}
+    try:
+        yield
+    finally:
+        for s, h in previous.items():
+            signal.signal(s, h)
+
+
+@dataclass
+class Children:
+    """The child process of the current step; it runs in its own process group."""
+
+    proc: subprocess.Popen | None = None
+
+    def kill(self) -> None:
+        if self.proc is None:
+            return
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        self.proc.wait()
+        self.proc = None
+
+
+def _stream(
+    argv: list[str],
+    cwd: Path,
+    env: Mapping[str, str],
+    log: IO[str],
+    echo: Echo,
+    children: Children,
+) -> int:
+    """Run a command in its own process group, sending merged output to terminal and log."""
     try:
         proc = subprocess.Popen(
             argv,
@@ -227,23 +343,106 @@ def _stream(argv: list[str], cwd: Path, env: Mapping[str, str], log: IO[str], ec
             text=True,
             errors="replace",
             bufsize=1,
+            start_new_session=True,
         )
     except OSError as exc:
         message = f"cannot start {argv[0]}: {exc}\n"
         log.write(message)
         echo(message)
         return 127
+    children.proc = proc
     assert proc.stdout is not None
     for line in proc.stdout:
         log.write(line)
+        log.flush()
         echo(line)
-    return proc.wait()
+    code = proc.wait()
+    children.kill()  # leftovers of the step's process group
+    return code
 
 
 def _base_env(environ: Mapping[str, str]) -> dict[str, str]:
-    env = {k: v for k, v in environ.items() if k not in (ENV_TASK, "VIRTUAL_ENV")}
-    env.pop("UV_PROJECT_ENVIRONMENT", None)
-    return env
+    drop = (ENV_TASK, "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
+    return {k: v for k, v in environ.items() if k not in drop}
+
+
+@dataclass
+class RunContext:
+    project: Project
+    task: str
+    manifest: Manifest
+    inputs: list[ResolvedInput]
+    environ: Mapping[str, str]
+    echo: Echo
+    record: dict[str, Any]
+    children: Children = field(default_factory=Children)
+    tmp: Path | None = None
+
+
+def _perform(rc: RunContext) -> str | None:
+    """Snapshot, build the run directory, sync, run main.py, collect artifacts.
+
+    Fills `rc.record` as it goes and returns the failure, or None on success.
+    """
+    project, task, record = rc.project, rc.task, rc.record
+    workspace = project.workspace(task)
+    code = project.code_dir(task)
+    remove_tree(code)
+    copy_tree(workspace, code, exclude=snapshot_exclude)
+    record["code"] = code_record(code)
+    record["git_commit"] = read_git_commit(workspace)
+
+    rc.tmp = Path(tempfile.mkdtemp(prefix="hermetic-run-"))
+    work, out, venv = rc.tmp / "work", rc.tmp / "out", rc.tmp / "venv"
+    python = venv / "bin" / "python"
+    copy_tree(code, work)
+    link_inputs(work, rc.inputs)
+    out.mkdir()
+    env = _base_env(rc.environ)
+    with open(project.run_log(task), "a", encoding="utf-8") as log:
+        sync = ["uv", "sync", "--locked", "--no-install-project"]
+        sync_env = {**env, "UV_PROJECT_ENVIRONMENT": str(venv)}
+        sync_code = _stream(sync, work, sync_env, log, rc.echo, rc.children)
+        if sync_code != 0:
+            failure = f"'uv sync --locked' failed with exit code {sync_code}"
+        else:
+            run_env = {**env, "HERMETIC_OUT_DIR": str(out)}
+            exit_code = _stream([str(python), "main.py"], work, run_env, log, rc.echo, rc.children)
+            record["exit_code"] = exit_code
+            if exit_code != 0:
+                failure = f"main.py exited with code {exit_code}"
+            else:
+                failure = check_outputs(out, rc.manifest.outputs)
+    if failure is None:
+        artifacts = project.artifacts_dir(task)
+        record["outputs"] = collect_artifacts(out, artifacts, rc.manifest.outputs)
+    record["environment"] = environment_versions(python)
+    return failure
+
+
+def _finish(rc: RunContext, meta: Meta, failure: str | None) -> None:
+    """Record the result: status, provenance and the last line of `run.log`."""
+    project, task = rc.project, rc.task
+    if failure is not None:
+        artifacts = project.artifacts_dir(task)
+        remove_tree(artifacts)
+        artifacts.mkdir()
+        rc.record["outputs"] = []
+    count = len(rc.record["outputs"])
+    footer = (
+        f"hermetic: run succeeded; {count} artifact file(s)\n"
+        if failure is None
+        else f"hermetic: run failed: {failure}\n"
+    )
+    with open(project.run_log(task), "a", encoding="utf-8") as log:
+        log.write(footer)
+    rc.echo(footer)
+    rc.record.update(finished=now_utc(), success=failure is None, failure=failure)
+    meta.status = READY if failure is None else WORKING
+    meta.description = rc.manifest.description
+    meta.methodology = rc.manifest.methodology
+    meta.run = rc.record
+    write_meta(project.meta_file(task), meta)
 
 
 def execute(
@@ -253,81 +452,66 @@ def execute(
     echo: Echo,
 ) -> RunOutcome:
     """Run the task. The caller holds the project lock."""
-    meta_path = project.meta_file(task)
-    meta = read_meta(meta_path)
+    meta = read_meta(project.meta_file(task))
     check_transition(meta, "run")
     workspace = project.workspace(task)
     manifest = check_workspace(workspace)
     inputs = resolve_inputs(project, task, manifest)
+    check_workspace_links(workspace)
+    input_record = {i.declared.path: input_hashes(i) for i in inputs}
 
     started_by = "agent" if environ.get(ENV_TASK) else "coordinator"
     started = now_utc()
-
-    code = project.code_dir(task)
-    remove_tree(code)
-    copy_tree(workspace, code, exclude=snapshot_exclude)
-    code_hashes = hash_tree(code)
-    git_commit = read_git_commit(workspace)
-
-    artifacts = project.artifacts_dir(task)
-    log_path = project.run_log(task)
-    tmp = Path(tempfile.mkdtemp(prefix="hermetic-run-"))
-    exit_code: int | None = None
-    failure: str | None = None
-    produced: list[dict] = []
-    python = tmp / "venv" / "bin" / "python"
-    try:
-        work, out = tmp / "work", tmp / "out"
-        copy_tree(code, work)
-        link_inputs(work, inputs)
-        out.mkdir()
-        env = _base_env(environ)
-        with open(log_path, "w", encoding="utf-8") as log:
-            header = f"hermetic run {task} started {started} by {started_by}\n"
-            log.write(header)
-            echo(header)
-            sync_env = {**env, "UV_PROJECT_ENVIRONMENT": str(tmp / "venv")}
-            sync_code = _stream(
-                ["uv", "sync", "--locked", "--no-install-project"], work, sync_env, log, echo
-            )
-            if sync_code != 0:
-                failure = f"'uv sync --locked' failed with exit code {sync_code}"
-            else:
-                run_env = {**env, "HERMETIC_OUT_DIR": str(out)}
-                exit_code = _stream([str(python), "main.py"], work, run_env, log, echo)
-                if exit_code != 0:
-                    failure = f"main.py exited with code {exit_code}"
-                else:
-                    failure = check_outputs(out, manifest.outputs)
-            remove_tree(artifacts)
-            artifacts.mkdir()
-            if failure is None:
-                produced = collect_artifacts(out, artifacts, manifest.outputs)
-                footer = f"hermetic: run succeeded; {len(produced)} artifact file(s)\n"
-            else:
-                footer = f"hermetic: run failed: {failure}\n"
-            log.write(footer)
-            echo(footer)
-        finished = now_utc()
-        versions = environment_versions(python)
-    finally:
-        remove_tree(tmp)
-
-    meta.status = READY if failure is None else WORKING
-    meta.description = manifest.description
-    meta.methodology = manifest.methodology
-    meta.run = {
+    record: dict[str, Any] = {
         "started": started,
-        "finished": finished,
-        "exit_code": exit_code,
-        "success": failure is None,
-        "failure": failure,
+        "finished": None,
+        "exit_code": None,
+        "success": False,
+        "failure": None,
         "started_by": started_by,
-        "git_commit": git_commit,
-        "code": code_hashes,
-        "inputs": {i.declared.path: input_hashes(i) for i in inputs},
-        "outputs": produced,
-        "environment": versions,
+        "git_commit": None,
+        "code": {},
+        "inputs": input_record,
+        "outputs": [],
+        "environment": {},
     }
-    write_meta(meta_path, meta)
-    return RunOutcome(task, failure is None, failure, [p["path"] for p in produced], log_path)
+    rc = RunContext(project, task, manifest, inputs, environ, echo, record)
+
+    # Mark the run as in progress before touching any record, so an interrupted run is
+    # never mistaken for the previous result.
+    meta.status = WORKING
+    meta.run = {"in_progress": True, "started": started, "started_by": started_by}
+    write_meta(project.meta_file(task), meta)
+    artifacts = project.artifacts_dir(task)
+    remove_tree(artifacts)
+    artifacts.mkdir()
+    header = f"hermetic run {task} started {started} by {started_by}\n"
+    project.run_log(task).write_text(header, encoding="utf-8")
+    echo(header)
+
+    try:
+        with signals_to_exception():
+            try:
+                failure = _perform(rc)
+            finally:
+                rc.children.kill()
+                if rc.tmp is not None:
+                    remove_tree(rc.tmp)
+    except RunInterrupted as exc:
+        _finish(rc, meta, f"interrupted by {exc.name}")
+        raise HermeticError(
+            f"the run of {task!r} was interrupted by {exc.name} and recorded as failed",
+            hint="run 'hermetic run' as a standalone command with the longest Bash timeout, "
+            "or in the background, and check 'hermetic status'",
+        ) from None
+    except BaseException as exc:
+        _finish(rc, meta, f"run aborted by an error: {exc}")
+        raise
+    _finish(rc, meta, failure)
+    return RunOutcome(
+        task,
+        failure is None,
+        failure,
+        [p["path"] for p in record["outputs"]],
+        project.run_log(task),
+    )

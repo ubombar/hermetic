@@ -71,6 +71,65 @@ def test_read_git_commit_without_git_sr_3(tmp_path):
     assert read_git_commit(tmp_path / "nothing") is None
 
 
+def _git(tmp_path):
+    git = tmp_path / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    return git
+
+
+@pytest.mark.parametrize(
+    "head",
+    ["ref: ../../secret", "ref: refs/../../secret", "ref: /etc/hosts", "ref: HEAD", "zzzz"],
+)
+def test_read_git_commit_rejects_bad_refs_sr_3(tmp_path, head):
+    git = _git(tmp_path)
+    (tmp_path / "secret").write_text("a" * 40)
+    (git / "HEAD").write_text(head + "\n")
+    assert read_git_commit(tmp_path) is None
+
+
+def test_read_git_commit_requires_hex_hash_sr_3(tmp_path):
+    git = _git(tmp_path)
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "refs" / "heads" / "main").write_text("not a hash\n")
+    assert read_git_commit(tmp_path) is None
+    (git / "refs" / "heads" / "main").write_text("f" * 64 + "\n")
+    assert read_git_commit(tmp_path) == "f" * 64
+
+
+def test_read_git_commit_does_not_block_on_fifo_sr_3(tmp_path):
+    git = _git(tmp_path)
+    os.mkfifo(git / "HEAD")
+    assert read_git_commit(tmp_path) is None  # returns instead of hanging
+    os.unlink(git / "HEAD")
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    os.mkfifo(git / "refs" / "heads" / "main")
+    assert read_git_commit(tmp_path) is None
+
+
+def test_read_git_commit_ignores_links_devices_and_big_files_sr_3(tmp_path):
+    git = _git(tmp_path)
+    (git / "HEAD").symlink_to("/dev/zero")
+    assert read_git_commit(tmp_path) is None
+    os.unlink(git / "HEAD")
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "refs" / "heads" / "main").symlink_to("/dev/zero")
+    assert read_git_commit(tmp_path) is None
+    os.unlink(git / "refs" / "heads" / "main")
+    (git / "packed-refs").write_text("x" * (2 << 20))
+    assert read_git_commit(tmp_path) is None
+
+
+def test_read_git_commit_git_link_ignored_sr_3(tmp_path):
+    real = tmp_path / "real"
+    (real / ".git").mkdir(parents=True)
+    (real / ".git" / "HEAD").write_text("a" * 40)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / ".git").symlink_to(real / ".git")
+    assert read_git_commit(ws) is None
+
+
 def test_check_outputs_fr_run_7(tmp_path):
     (tmp_path / "f.txt").write_text("x")
     (tmp_path / "d" / "sub").mkdir(parents=True)
@@ -142,10 +201,9 @@ def test_invalid_manifest_refused_fr_run_2(ctx, project, task):
 
 def test_snapshot_excludes_and_keeps_symlinks_fr_run_4_sr_2(ctx, project, task, tmp_path):
     ws = project.workspace(task)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "big.bin").write_text("not copied")
-    (ws / "data_link").symlink_to(outside)
+    (ws / "data").mkdir()
+    (ws / "data" / "big.bin").write_text("data")
+    (ws / "data_link").symlink_to("data")
     (ws / "out").mkdir()
     (ws / "out" / "old.txt").write_text("x")
     (ws / ".claude").mkdir()
@@ -167,10 +225,43 @@ def test_snapshot_excludes_and_keeps_symlinks_fr_run_4_sr_2(ctx, project, task, 
         "__pycache__",
     }.isdisjoint(names)
     assert (code / "data_link").is_symlink()
-    assert not (code / "data_link" / "big.bin").is_symlink()
+    assert os.readlink(code / "data_link") == "data"
     code_hashes = read_meta(project.meta_file(task)).run["code"]
-    assert "lib/helper.py" in code_hashes
-    assert not any(k.startswith("data_link") for k in code_hashes)
+    assert "lib/helper.py" in code_hashes and "data/big.bin" in code_hashes
+    assert code_hashes["data_link"] == "link -> data"
+    assert not any(k.startswith("data_link/") for k in code_hashes)
+
+
+@pytest.mark.parametrize(
+    "make_link",
+    [
+        lambda ws, outside: (ws / "helper.py").symlink_to(outside / "helper.py"),
+        lambda ws, outside: (ws / "data").symlink_to(os.path.relpath(outside, ws)),
+        lambda ws, outside: (ws / "inner").symlink_to("/" + str(ws).lstrip("/")),
+        lambda ws, outside: (ws / "via_tasks").symlink_to(".docs"),
+    ],
+    ids=["absolute-file", "relative-outside", "absolute-inside", "through-docs"],
+)
+def test_outside_or_absolute_workspace_links_refused(ctx, project, task, tmp_path, make_link):
+    """Code reached through workspace links would run unrecorded, so the run is refused."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "helper.py").write_text("X = 1\n")
+    make_link(project.workspace(task), outside)
+    before = read_meta(project.meta_file(task))
+    with pytest.raises(HermeticError, match="workspace link") as exc:
+        run(ctx, task)
+    assert "input" in exc.value.hint
+    assert read_meta(project.meta_file(task)) == before
+    assert not project.code_dir(task).exists()
+
+
+def test_links_inside_excluded_folders_are_ignored(ctx, project, task):
+    ws = project.workspace(task)
+    (ws / "out").mkdir()
+    (ws / "out" / "x").symlink_to("/etc/hosts")
+    outcome, log = run(ctx, task)
+    assert outcome.success, log
 
 
 def test_outputs_copied_without_following_links_fr_run_7_sr_2(ctx, project, task):
@@ -337,3 +428,33 @@ def test_artifacts_mode_is_plain_file(ctx, project, task):
     outcome, _ = run(ctx, task)
     mode = os.lstat(project.artifacts_dir(task) / "hello.txt").st_mode
     assert stat.S_ISREG(mode)
+
+
+def test_input_hashes_taken_before_main_py_fr_run_9(ctx, project, task):
+    """Runs are not confined; the recorded input hash is the one main.py started with."""
+    from hermetic.fsutil import sha256_file
+
+    doc = project.docs_dir / "d.md"
+    doc.write_text("original")
+    original = sha256_file(doc)
+    write_workspace(
+        project,
+        task,
+        "import os, pathlib\n"
+        "pathlib.Path('.docs/d.md').write_text('changed by main.py')\n"
+        "(pathlib.Path(os.environ['HERMETIC_OUT_DIR']) / 'a').write_text('a')\n",
+        MANIFEST + "inputs: [.docs/d.md]\noutputs: [a]\n",
+    )
+    outcome, log = run(ctx, task)
+    assert outcome.success, log
+    recorded = read_meta(project.meta_file(task)).run["inputs"][".docs/d.md"][0]["sha256"]
+    assert recorded == original
+
+
+def test_failed_run_after_ready_clears_old_result(ctx, project, task):
+    outcome, _ = run(ctx, task)
+    assert outcome.success
+    (project.workspace(task) / "main.py").write_text("raise SystemExit(1)\n")
+    run(ctx, task)
+    meta = read_meta(project.meta_file(task))
+    assert meta.status == "working" and "in_progress" not in meta.run

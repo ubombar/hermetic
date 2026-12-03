@@ -108,7 +108,7 @@ def test_new_refreshes_other_tasks_fr_new_5(ctx, project):
 def test_start_builds_argv_and_env_fr_start_1(ctx, project):
     fake_task(project, "demo")
     calls = []
-    plan = commands.start(ctx, "demo", exec_fn=calls.append)
+    plan = commands.start(ctx, "demo", exec_fn=calls.append, isatty=lambda: True)
     assert calls == [plan]
     assert plan.argv == [
         "claude",
@@ -129,7 +129,7 @@ def test_start_builds_argv_and_env_fr_start_1(ctx, project):
 def test_start_uses_configured_model_fr_start_1(ctx, project):
     project.config_file.write_text("model: claude-other\n")
     fake_task(project, "demo")
-    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None)
+    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None, isatty=lambda: True)
     assert plan.argv[-2:] == ["--model", "claude-other"]
 
 
@@ -139,6 +139,15 @@ def test_start_refuses_final_tasks_fr_start_1(ctx, project, status):
     calls = []
     with pytest.raises(HermeticError, match="final"):
         commands.start(ctx, "demo", exec_fn=calls.append)
+    assert calls == []
+
+
+def test_start_refuses_without_terminal_fr_start_1(ctx, project):
+    fake_task(project, "demo")
+    calls = []
+    with pytest.raises(HermeticError, match="interactive terminal") as exc:
+        commands.start(ctx, "demo", exec_fn=calls.append, isatty=lambda: False)
+    assert "hermetic start demo" in exc.value.hint
     assert calls == []
 
 
@@ -294,3 +303,65 @@ def test_coordinator_must_name_task_fr_ag_1(ctx, project):
 def test_unknown_task(ctx):
     with pytest.raises(HermeticError, match="no task named"):
         commands.fail(ctx, "nope", "x")
+
+
+# Lock and interrupted runs -----------------------------------------------------------
+
+
+def test_lock_wait_is_announced_with_holder_sr_4(project):
+    """A command waiting for the lock says which command holds it."""
+    import threading
+    import time
+
+    fake_task(project, "demo")
+    messages = []
+    ctx = commands.Context(project.root, make_ctx(project.root).env, notify=messages.append)
+    done = []
+
+    def other():
+        commands.fail(ctx, "demo", "x")
+        done.append(True)
+
+    with project.lock(holder="hermetic run demo"):
+        assert "hermetic run demo (pid" in project.lock_file.read_text()
+        thread = threading.Thread(target=other)
+        thread.start()
+        time.sleep(0.3)
+        assert not done
+    thread.join()
+    assert done
+    assert len(messages) == 1
+    assert messages[0].startswith("waiting for another hermetic command (hermetic run demo (pid")
+
+
+def test_no_wait_message_when_lock_free(ctx, project):
+    fake_task(project, "demo")
+    messages = []
+    quiet = commands.Context(ctx.cwd, ctx.env, notify=messages.append)
+    commands.fail(quiet, "demo", "x")
+    assert messages == []
+
+
+def _in_progress(project, name):
+    from hermetic.meta import write_meta
+
+    meta = read_meta(project.meta_file(name))
+    meta.run = {"in_progress": True, "started": "2026-12-03T00:00:00Z", "started_by": "agent"}
+    write_meta(project.meta_file(name), meta)
+
+
+def test_status_shows_stale_in_progress_run_as_interrupted(ctx, project):
+    fake_task(project, "demo")
+    _in_progress(project, "demo")
+    _, metas = commands.status(ctx, None)
+    assert metas[0].run["in_progress"] is False
+    assert metas[0].run["failure"].startswith("interrupted")
+    assert read_meta(project.meta_file("demo")).run["in_progress"] is True  # not rewritten
+
+
+def test_status_keeps_live_run_in_progress(ctx, project):
+    fake_task(project, "demo")
+    _in_progress(project, "demo")
+    with project.lock(holder="hermetic run demo"):
+        _, metas = commands.status(ctx, "demo")
+    assert metas[0].run["in_progress"] is True

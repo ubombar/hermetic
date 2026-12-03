@@ -53,6 +53,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _notify(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+STANDALONE_HINT = (
+    "run 'hermetic run' / 'hermetic fail' as a standalone command, not combined with other commands"
+)
+
+
+def _print_os_error(exc: OSError) -> None:
+    where = f": {exc.filename}" if exc.filename else ""
+    print(f"error: {exc.strerror or exc}{where}", file=sys.stderr)
+    if isinstance(exc, PermissionError) and ".hermetic" in str(exc.filename or ""):
+        print(f"hint: {STANDALONE_HINT}", file=sys.stderr)
+
+
 def _echo(text: str) -> None:
     print(text, end="", flush=True)
 
@@ -60,6 +76,10 @@ def _echo(text: str) -> None:
 def _last_run(meta: Meta) -> str:
     if not meta.run:
         return "-"
+    if meta.run.get("in_progress"):
+        return f"running since {meta.run.get('started', '?')}"
+    if not meta.run.get("finished"):
+        return f"{meta.run.get('started', '?')} ({meta.run.get('failure') or 'failed'})"
     result = "ok" if meta.run.get("success") else "failed"
     return f"{meta.run.get('finished', '?')} ({result})"
 
@@ -98,7 +118,11 @@ def format_details(project: Project, meta: Meta) -> str:
         lines.append("last run:    none")
     else:
         lines.append("last run:")
-        lines.append(f"  result:      {'success' if run.get('success') else 'failure'}")
+        if run.get("in_progress"):
+            result = "in progress (another hermetic command is running it)"
+        else:
+            result = "success" if run.get("success") else "failure"
+        lines.append(f"  result:      {result}")
         if run.get("failure"):
             lines.append(f"  failure:     {run['failure']}")
         lines.append(f"  started:     {run.get('started')} by {run.get('started_by')}")
@@ -177,13 +201,16 @@ def dispatch(args: argparse.Namespace, ctx: commands.Context) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    ctx = commands.Context(cwd=Path.cwd(), env=dict(os.environ))
+    ctx = commands.Context(cwd=Path.cwd(), env=dict(os.environ), notify=_notify)
     try:
         return dispatch(args, ctx)
     except HermeticError as exc:
         print(f"error: {exc.message}", file=sys.stderr)
         if exc.hint:
             print(f"hint: {exc.hint}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        _print_os_error(exc)
         return 1
     except KeyboardInterrupt:
         print("error: interrupted", file=sys.stderr)

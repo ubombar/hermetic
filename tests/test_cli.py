@@ -74,3 +74,30 @@ def test_cli_agent_accept_refused_fr_ag_2(in_project, monkeypatch, capsys):
 def test_reason_required(in_project, capsys):
     with pytest.raises(SystemExit):
         cli.main(["reject", "demo"])
+
+
+def test_permission_error_on_records_gets_standalone_hint(in_project, monkeypatch, capsys):
+    def denied(ctx, task):
+        raise PermissionError(13, "Permission denied", str(in_project.lock_file))
+
+    monkeypatch.setattr(cli.commands, "status", denied)
+    assert cli.main(["status"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: Permission denied: ")
+    assert "hint: run 'hermetic run' / 'hermetic fail' as a standalone command" in err
+
+
+def test_other_os_error_is_clean(in_project, monkeypatch, capsys):
+    def broken(ctx, task):
+        raise FileNotFoundError(2, "No such file or directory", "/somewhere")
+
+    monkeypatch.setattr(cli.commands, "status", broken)
+    assert cli.main(["status"]) == 1
+    err = capsys.readouterr().err
+    assert err == "error: No such file or directory: /somewhere\n"
+
+
+def test_start_cli_refuses_without_tty(in_project, capsys):
+    fake_task(in_project, "demo")
+    assert cli.main(["start", "demo"]) == 1  # pytest's stdin is not a terminal
+    assert "interactive terminal" in capsys.readouterr().err

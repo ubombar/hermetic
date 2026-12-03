@@ -95,3 +95,41 @@ def test_remove_tree_removes_link_not_target(tmp_path):
     (tmp_path / "ln").symlink_to(target)
     remove_tree(tmp_path / "ln")
     assert (target / "keep").exists()
+
+
+def test_chmod_never_follows_links(tmp_path):
+    target = tmp_path / "target.txt"
+    target.write_text("t")
+    link = tmp_path / "ln"
+    link.symlink_to(target)
+    make_read_only(link, recursive=False)
+    make_read_only(link)
+    assert _writable(target)
+    os.chmod(target, 0o444)
+    make_writable(link, recursive=False)
+    make_writable(link)
+    assert not _writable(target)
+
+
+def test_read_small_file(tmp_path):
+    from hermetic.fsutil import read_small_file
+
+    (tmp_path / "f").write_text("abc")
+    assert read_small_file(tmp_path / "f", 10) == b"abc"
+    assert read_small_file(tmp_path / "f", 2) is None
+    os.mkfifo(tmp_path / "fifo")
+    assert read_small_file(tmp_path / "fifo", 10) is None
+    (tmp_path / "ln").symlink_to(tmp_path / "f")
+    assert read_small_file(tmp_path / "ln", 10) is None
+    assert read_small_file(tmp_path / "missing", 10) is None
+
+
+def test_find_links(tmp_path):
+    from hermetic.fsutil import find_links
+
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "ln").symlink_to("../x")
+    (tmp_path / "dl").symlink_to("d")
+    (tmp_path / "skip").mkdir()
+    (tmp_path / "skip" / "ln").symlink_to("/")
+    assert find_links(tmp_path, lambda rel: rel == "skip") == {"d/ln": "../x", "dl": "d"}

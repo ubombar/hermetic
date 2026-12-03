@@ -19,6 +19,7 @@ def rule_path(path: str) -> str:
 def build_settings(project: Project, task: str, config: Config) -> dict[str, Any]:
     w = rule_path(os.path.realpath(project.workspace(task)))
     h = rule_path(os.path.realpath(project.state_dir))
+    r = rule_path(os.path.realpath(project.root))
     others = [t for t in project.task_names() if t != task]
     own = f"{h}/tasks/{task}"
     return {
@@ -44,6 +45,10 @@ def build_settings(project: Project, task: str, config: Config) -> dict[str, Any
                 f"Edit({w}/.tasks/**)",
                 f"Edit({w}/.docs/**)",
                 f"Edit({h}/docs/**)",
+                f"Edit({r}/CLAUDE.md)",
+                f"Edit({r}/.hermetic.yml)",
+                f"Edit({h}/COORDINATOR.md)",
+                f"Edit({h}/lock)",
                 *(f"Edit({h}/tasks/{other}/**)" for other in others),
                 f"Edit({own}/meta.yml)",
                 f"Edit({own}/claude-settings.json)",
