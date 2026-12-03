@@ -58,3 +58,28 @@ def test_error_names_the_subcommand(tmp_path: Path) -> None:
     with pytest.raises(HermeticError, match=r"^git rev-parse failed"):
         gitops._git(["--git-dir", str(tmp_path / "none"), "rev-parse", "HEAD"])
     assert gitops._subcommand(["-c", "a=b", "-C", "x", "init", "--bare"]) == "init"
+
+
+def test_git_variables_stripped_for_every_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GIT_OBJECT_DIRECTORY would hide every object if any helper passed it through."""
+    from tests.unit.helpers import make_repo
+
+    repo = make_repo(tmp_path / "ws")
+    args = gitops.workspace_args(repo)
+    empty = tmp_path / "empty_objects"
+    empty.mkdir()
+    for key, value in {
+        "GIT_OBJECT_DIRECTORY": str(empty),
+        "GIT_DIR": str(tmp_path / "nonexistent"),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.bare",
+        "GIT_CONFIG_VALUE_0": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    assert gitops.object_type(args, "HEAD") == "commit"  # _git
+    assert gitops.read_blob(args, "HEAD", "manifest.yml", 10_000)  # read_blob
+    assert len(gitops.tree_listing(args, "HEAD")) == 6  # ls-tree
+    gitops.export_tree(args, "HEAD", tmp_path / "code")  # ls-tree -z and cat-file --batch
+    assert (tmp_path / "code" / "main.py").is_file()

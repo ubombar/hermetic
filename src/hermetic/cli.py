@@ -5,13 +5,19 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from hermetic import __version__, config, names, tasks
+from hermetic import __version__, config, gitops, ingest, names, state, tasks
+from hermetic.display import safe
 from hermetic.errors import HermeticError
+from hermetic.lock import project_lock
+from hermetic.manifest import parse_text
 from hermetic.paths import Project
+
+DESCRIPTION_WIDTH = 60
 
 
 def _err(message: str) -> None:
-    print(message, file=sys.stderr)
+    """Print to stderr; messages can contain agent-derived text, so they are sanitised."""
+    print(safe(message, multiline=True), file=sys.stderr)
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -28,18 +34,86 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def _not_implemented(args: argparse.Namespace) -> int:
-    """Placeholder for commands of later phases. Locates the project first (FR-INIT-4)."""
-    project = Project.find()
-    config.load_config(project.config_file)
+def _validate_args(args: argparse.Namespace) -> None:
     if getattr(args, "task", None) is not None:
         names.validate_task(args.task)
     if getattr(args, "version", None) is not None:
         names.validate_version(args.version)
+
+
+def finish_exited_runs(project: Project) -> None:
+    """Hook for finishing exited run containers (DESIGN 7.2); implemented in phase 4."""
+
+
+def preamble(args: argparse.Namespace) -> Project:
+    """DESIGN 4.1: locate the project, then recovery, ingest and finishing runs under the lock.
+
+    Commands that change state take the lock again for their own change.
+    """
+    project = Project.find()
+    config.load_config(project.config_file)
+    _validate_args(args)
+    with project_lock(project):
+        for message in ingest.recover(project):
+            _err(message if message.startswith("warning:") else f"recovery: {message}")
+        report = ingest.run(project)
+        finish_exited_runs(project)
+    for task, version in report.ingested:
+        _err(f"ingested {task} {version}")
+    for task, name, reason in report.rejected:
+        _err(f"rejected submission file {task}/{name}: {reason}")
+    for message in report.errors:
+        _err(f"warning: ingest: {message}")
+    return project
+
+
+def _not_implemented(args: argparse.Namespace) -> int:
+    """Placeholder for commands of later phases; runs the preamble first (FR-INIT-4, FR-ING-1)."""
+    preamble(args)
     raise HermeticError(
         f"'hermetic {args.command_name}' is not implemented yet",
-        hint="this version of Hermetic only implements 'hermetic init'",
+        hint="this version of Hermetic implements 'init' and 'sub ps'",
     )
+
+
+def _description(project: Project, commit: str) -> str:
+    raw = gitops.read_blob(gitops.mirror_args(project.mirror), commit, "manifest.yml", 1 << 20)
+    if raw is None:
+        return "(no manifest)"
+    try:
+        manifest, _ = parse_text(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        manifest = None
+    if manifest is None:
+        return "(invalid manifest)"
+    line = manifest.description.splitlines()[0]
+    return line if len(line) <= DESCRIPTION_WIDTH else line[: DESCRIPTION_WIDTH - 3] + "..."
+
+
+def _table(rows: list[list[str]]) -> str:
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    return "\n".join(
+        "  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip()
+        for row in rows
+    )
+
+
+def cmd_sub_ps(args: argparse.Namespace) -> int:
+    """`hermetic sub ps [-a]` (FR-REV-9)."""
+    project = preamble(args)
+    states = state.STATES if args.all else ("waiting",)
+    rows = [["TASK", "VERSION", "STATE", "RUN STATUS", "SUBMITTED", "DESCRIPTION"]]
+    for sub in state.list_all(project, states):
+        try:
+            status = sub.status()
+            run_status, submitted = status.run_status, status.submitted
+            description = _description(project, status.commit)
+        except HermeticError:
+            run_status, submitted, description = "?", "?", "(unreadable status.yml)"
+        cells = [sub.task, sub.version, sub.state, run_status, submitted, description]
+        rows.append([safe(cell) for cell in cells])
+    print(_table(rows))
+    return 0
 
 
 def _sub(
@@ -98,7 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = nouns.add_parser("sub", help="review submissions", description="Submissions.")
     sub_verbs = sub.add_subparsers(dest="verb", metavar="<verb>", required=True)
-    p = _sub(sub_verbs, "ps", "list waiting submissions", ni, "sub ps")
+    p = _sub(sub_verbs, "ps", "list waiting submissions", cmd_sub_ps, "sub ps")
     p.add_argument("-a", "--all", action="store_true", help="include accepted and rejected")
     p = _sub(sub_verbs, "run", "run a waiting submission and wait for it", ni, "sub run")
     _submission_args(p)
@@ -127,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
         _err(f"error: {e.message}")
         if e.hint:
             _err(f"hint: {e.hint}")
+        return 1
+    except OSError as e:
+        _err(f"error: {e.strerror or e}" + (f": {e.filename}" if e.filename else ""))
+        _err("hint: check the file system and permissions of the project, then try again")
         return 1
     except KeyboardInterrupt:
         _err("interrupted")
