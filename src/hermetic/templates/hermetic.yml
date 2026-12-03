@@ -1,0 +1,13 @@
+# Hermetic project configuration. No secrets here: the Claude Code token goes in
+# .hermetic.secrets.env. Unknown keys are rejected.
+
+# Local Docker image used for agent and run containers (required). Build it once from the
+# Hermetic repository:  docker build -t hermetic-agent:dev -f docker/Dockerfile .
+image: hermetic-agent:dev
+
+# Resource limits for run containers (optional). Remove a line or leave it empty for no limit.
+run:
+  # Number of CPUs, for example 4 or 1.5.
+  cpus:
+  # Memory limit, for example 16g or 512m.
+  memory:

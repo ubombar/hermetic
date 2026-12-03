@@ -1,0 +1,7 @@
+description: Placeholder submission of task __TASK__; writes one text file.
+methodology: >
+  Writes a fixed text file to the output directory. Replace this with how the
+  result is computed.
+inputs: []
+outputs:
+  - placeholder.txt
