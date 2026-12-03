@@ -4,7 +4,7 @@ import os
 import stat
 
 import pytest
-from conftest import agent_ctx, fake_task, run, write_workspace
+from conftest import agent_ctx, fake_task, make_ctx, run, write_workspace
 
 from hermetic import commands
 from hermetic.config import Config
@@ -12,7 +12,7 @@ from hermetic.errors import HermeticError
 from hermetic.links import refresh
 from hermetic.manifest import Output
 from hermetic.meta import read_meta
-from hermetic.run import check_outputs, read_git_commit, snapshot_exclude
+from hermetic.run import _base_env, check_outputs, read_git_commit, snapshot_exclude
 
 MANIFEST = "description: d\nmethodology: m\n"
 
@@ -55,6 +55,20 @@ def shared_source(project, name="src", content="real\n"):
 )
 def test_snapshot_exclusions_fr_run_4(rel, excluded):
     assert snapshot_exclude(rel) is excluded
+
+
+def test_base_env_drops_task_and_db():
+    """DESIGN 9 (2026-12-03, HERMETIC_DB): no inherited value reaches the run."""
+    env = _base_env(
+        {
+            "HERMETIC_TASK": "mine",
+            "HERMETIC_DB": "test__mine",
+            "VIRTUAL_ENV": "/v",
+            "UV_PROJECT_ENVIRONMENT": "/v",
+            "PATH": "/bin",
+        }
+    )
+    assert env == {"PATH": "/bin"}
 
 
 def test_read_git_commit_without_git_sr_3(tmp_path):
@@ -422,6 +436,37 @@ def test_agent_run_records_agent_and_hides_task_env_fr_run_9(project, task):
     assert outcome.success, log
     assert (project.artifacts_dir(task) / "env.txt").read_text() == "unset"
     assert read_meta(project.meta_file(task)).run["started_by"] == "agent"
+
+
+def test_run_sets_db_namespace_fr_run_6(ctx, project, task):
+    """DESIGN 9 (2026-12-03, HERMETIC_DB): main.py sees `submission__<task>`."""
+    write_workspace(
+        project,
+        task,
+        "import os, pathlib\n"
+        "out = pathlib.Path(os.environ['HERMETIC_OUT_DIR'])\n"
+        "(out / 'db.txt').write_text(os.environ.get('HERMETIC_DB', 'unset'))\n",
+        MANIFEST + "outputs: [db.txt]\n",
+    )
+    outcome, log = run(ctx, task)
+    assert outcome.success, log
+    assert (project.artifacts_dir(task) / "db.txt").read_text() == "submission__mine"
+
+
+def test_run_ignores_inherited_db_fr_run_6(project, task):
+    """DESIGN 9 (2026-12-03, HERMETIC_DB): a task session's `test__<task>` never leaks in."""
+    write_workspace(
+        project,
+        task,
+        "import os, pathlib\n"
+        "out = pathlib.Path(os.environ['HERMETIC_OUT_DIR'])\n"
+        "(out / 'db.txt').write_text(os.environ.get('HERMETIC_DB', 'unset'))\n",
+        MANIFEST + "outputs: [db.txt]\n",
+    )
+    ctx = make_ctx(project.root, HERMETIC_DB=f"test__{task}")
+    outcome, log = run(ctx, task)
+    assert outcome.success, log
+    assert (project.artifacts_dir(task) / "db.txt").read_text() == "submission__mine"
 
 
 def test_artifacts_mode_is_plain_file(ctx, project, task):

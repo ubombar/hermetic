@@ -22,3 +22,4 @@ htmlcov/
 # Local Hermetic projects used for manual testing
 .hermetic/
 .hermetic.secrets.env
+hermetic_test/

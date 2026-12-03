@@ -126,6 +126,21 @@ def test_start_builds_argv_and_env_fr_start_1(ctx, project):
     assert project.settings_file("demo").is_file()
 
 
+def test_start_sets_db_namespace_fr_start_1(ctx, project):
+    """DESIGN 9 (2026-12-03, HERMETIC_DB): the session gets `test__<task>`."""
+    fake_task(project, "demo")
+    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None, isatty=lambda: True)
+    assert plan.env["HERMETIC_DB"] == "test__demo"
+
+
+def test_start_overrides_inherited_db_fr_start_1(project):
+    """DESIGN 9 (2026-12-03, HERMETIC_DB): an inherited value is replaced, never kept."""
+    fake_task(project, "demo")
+    ctx = make_ctx(project.root, HERMETIC_DB="submission__other")
+    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None, isatty=lambda: True)
+    assert plan.env["HERMETIC_DB"] == "test__demo"
+
+
 def test_start_uses_configured_model_fr_start_1(ctx, project):
     project.config_file.write_text("model: claude-other\n")
     fake_task(project, "demo")

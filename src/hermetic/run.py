@@ -35,7 +35,7 @@ from hermetic.meta import (
     read_meta,
     write_meta,
 )
-from hermetic.project import ENV_TASK, Project
+from hermetic.project import ENV_DB, ENV_TASK, Project
 
 REQUIRED_FILES = ("main.py", "manifest.yml", "pyproject.toml", "uv.lock", ".python-version")
 # Excluded from the snapshot at the top level of the workspace (FR-RUN-4).
@@ -362,7 +362,7 @@ def _stream(
 
 
 def _base_env(environ: Mapping[str, str]) -> dict[str, str]:
-    drop = (ENV_TASK, "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
+    drop = (ENV_TASK, ENV_DB, "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
     return {k: v for k, v in environ.items() if k not in drop}
 
 
@@ -406,7 +406,7 @@ def _perform(rc: RunContext) -> str | None:
         if sync_code != 0:
             failure = f"'uv sync --locked' failed with exit code {sync_code}"
         else:
-            run_env = {**env, "HERMETIC_OUT_DIR": str(out)}
+            run_env = {**env, "HERMETIC_OUT_DIR": str(out), ENV_DB: f"submission__{task}"}
             exit_code = _stream([str(python), "main.py"], work, run_env, log, rc.echo, rc.children)
             record["exit_code"] = exit_code
             if exit_code != 0:

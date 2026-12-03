@@ -14,6 +14,7 @@ CONFIG_NAME = ".hermetic.yml"
 STATE_NAME = ".hermetic"
 ENV_TASK = "HERMETIC_TASK"
 ENV_ROOT = "HERMETIC_ROOT"
+ENV_DB = "HERMETIC_DB"
 
 
 @dataclass(frozen=True)

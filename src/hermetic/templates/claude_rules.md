@@ -13,6 +13,9 @@ You are the agent of the Hermetic task `{{task}}`. These rules are fixed.
   relative paths and writes every output to the directory named by `HERMETIC_OUT_DIR`
   (default `out/` when you run it yourself). Every declared output must be produced.
   Manage dependencies with `uv add`; keep `pyproject.toml`, `uv.lock` and `.python-version`.
+- **Use only the database named by `HERMETIC_DB`.** For ClickHouse or any other database,
+  create it if it does not exist (`CREATE DATABASE IF NOT EXISTS`); never create, modify or
+  drop anything outside it, and never modify tables in another database.
 - **Commit your work to git** regularly.
 - **When done**, run `hermetic run`. If it fails, read the output, fix the code and run it
   again until it succeeds. Then message the `hermetic` session that task `{{task}}` is ready.

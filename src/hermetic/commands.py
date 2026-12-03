@@ -26,7 +26,7 @@ from hermetic.meta import (
     write_meta,
 )
 from hermetic.names import validate_task_name
-from hermetic.project import ENV_ROOT, ENV_TASK, Project, find_project
+from hermetic.project import ENV_DB, ENV_ROOT, ENV_TASK, Project, find_project
 
 COORDINATOR_IMPORT = "@.hermetic/COORDINATOR.md"
 BRIEF_PLACEHOLDER = "TODO: the coordinator writes the research brief here, with the researcher."
@@ -258,7 +258,12 @@ def plan_start(ctx: Context, task: str | None) -> StartPlan:
         "--model",
         config.model,
     ]
-    env = {**ctx.env, ENV_TASK: name, ENV_ROOT: str(project.root)}
+    env = {
+        **ctx.env,
+        ENV_TASK: name,
+        ENV_ROOT: str(project.root),
+        ENV_DB: f"test__{name}",
+    }
     return StartPlan(name, argv, env, project.workspace(name))
 
 
