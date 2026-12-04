@@ -40,8 +40,10 @@ first.
    what you will do next.
 3. **Freeze.** Stop the explore server. Make sure the notebook runs top to bottom on its own
    and writes its key numbers and figures to `HERMETIC_OUT`. Commit.
-4. **Official run.** Run `hermetic run {{QUESTION_ID}}`. Report the run reference, the key
-   numbers, and whether they match what you saw while exploring. Then stop.
+4. **Official run.** Run `hermetic run {{QUESTION_ID}}`. Commit the run folder on your branch
+   (`git add .hermetic/runs/{{QUESTION_ID}}`, with the run reference in the commit message).
+   Report the run reference, the key numbers, and whether they match what you saw while
+   exploring. Then stop: the human reviews the run and merges your branch.
 
 ## Rules
 
