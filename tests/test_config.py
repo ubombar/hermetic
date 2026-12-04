@@ -1,20 +1,12 @@
 import pytest
 
-from hermetic.config import DEFAULT_DOMAINS, DEFAULT_MODEL, load_config, parse_config
+from hermetic.config import Config, load_config, parse_config
 from hermetic.errors import HermeticError
 
 
-def test_defaults_fr_conf_1():
-    config = parse_config("")
-    assert config.model == DEFAULT_MODEL == "claude-opus-5-5"
-    assert config.allowed_domains == list(DEFAULT_DOMAINS)
-    assert list(DEFAULT_DOMAINS) == ["pypi.org", "files.pythonhosted.org", "github.com"]
-
-
-def test_values_fr_conf_1():
-    config = parse_config("model: m\nallowed_domains: [a.example, b.example]\n")
-    assert config.model == "m"
-    assert config.allowed_domains == ["a.example", "b.example"]
+def test_empty_file_fr_conf_1():
+    assert parse_config("") == Config()
+    assert parse_config("# only comments\n") == Config()
 
 
 def test_unknown_key_is_error_fr_conf_1():
@@ -22,17 +14,21 @@ def test_unknown_key_is_error_fr_conf_1():
         parse_config("modle: x\n")
 
 
-@pytest.mark.parametrize(
-    "text", ["- a\n", "model: 3\n", "allowed_domains: x\n", "allowed_domains: [1]\n", "a: [\n"]
-)
-def test_invalid_values_fr_conf_1(text):
+@pytest.mark.parametrize("key", ["model: m\n", "allowed_domains: [a]\n"])
+def test_retired_keys_are_errors_with_hint_fr_conf_1(key):
+    with pytest.raises(HermeticError) as exc:
+        parse_config(key)
+    assert "no longer starts" in exc.value.hint
+
+
+@pytest.mark.parametrize("text", ["- a\n", "a: [\n"])
+def test_invalid_files_fr_conf_1(text):
     with pytest.raises(HermeticError):
         parse_config(text)
 
 
-def test_template_parses_to_defaults_fr_conf_1(project):
-    config = load_config(project.config_file)
-    assert config == parse_config("")
+def test_template_parses_fr_conf_1(project):
+    assert load_config(project.config_file) == Config()
 
 
 def test_missing_file_has_hint(tmp_path):

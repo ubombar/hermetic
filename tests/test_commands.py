@@ -1,4 +1,4 @@
-"""Command functions: init, new, start, decisions, sharing, agent restrictions."""
+"""Command functions: init, new, decisions, sharing, agent restrictions."""
 
 import os
 import subprocess
@@ -98,77 +98,32 @@ def test_new_cleans_up_on_failure(ctx, project):
 def test_new_refreshes_other_tasks_fr_new_5(ctx, project):
     fake_task(project, "first")
     commands.new(ctx, "second")
-    rules = project.settings_file("first").read_text()
-    assert "/tasks/second/**" in rules
+    project.settings_file("first").unlink()
+    commands.new(ctx, "third")
+    assert '"HERMETIC_TASK": "first"' in project.settings_file("first").read_text()
 
 
-# start ------------------------------------------------------------------------------
+# environment file ---------------------------------------------------------------------
 
 
-def test_start_builds_argv_and_env_fr_start_1(ctx, project):
-    fake_task(project, "demo")
-    calls = []
-    plan = commands.start(ctx, "demo", exec_fn=calls.append, isatty=lambda: True)
-    assert calls == [plan]
-    assert plan.argv == [
-        "claude",
-        "--settings",
-        str(project.settings_file("demo")),
-        "--remote-control",
-        "demo",
-        "--model",
-        "claude-opus-5-5",
-    ]
-    assert plan.env["HERMETIC_TASK"] == "demo"
-    assert plan.env["HERMETIC_ROOT"] == str(project.root)
-    assert plan.env["PATH"] == os.environ["PATH"]
-    assert plan.cwd == project.workspace("demo")
-    assert project.settings_file("demo").is_file()
+def test_new_writes_env_file_fr_new_4(ctx, project):
+    """FR-NEW-4: the workspace's .claude/settings.json sets the task's environment."""
+    import json
+
+    commands.new(ctx, "demo")
+    data = json.loads(project.settings_file("demo").read_text())
+    assert data == {
+        "env": {
+            "HERMETIC_TASK": "demo",
+            "HERMETIC_ROOT": str(project.root),
+            "HERMETIC_DB": "test__demo",
+        }
+    }
 
 
-def test_start_sets_db_namespace_fr_start_1(ctx, project):
-    """DESIGN 9 (2026-12-03, HERMETIC_DB): the session gets `test__<task>`."""
-    fake_task(project, "demo")
-    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None, isatty=lambda: True)
-    assert plan.env["HERMETIC_DB"] == "test__demo"
-
-
-def test_start_overrides_inherited_db_fr_start_1(project):
-    """DESIGN 9 (2026-12-03, HERMETIC_DB): an inherited value is replaced, never kept."""
-    fake_task(project, "demo")
-    ctx = make_ctx(project.root, HERMETIC_DB="submission__other")
-    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None, isatty=lambda: True)
-    assert plan.env["HERMETIC_DB"] == "test__demo"
-
-
-def test_start_uses_configured_model_fr_start_1(ctx, project):
-    project.config_file.write_text("model: claude-other\n")
-    fake_task(project, "demo")
-    plan = commands.start(ctx, "demo", exec_fn=lambda plan: None, isatty=lambda: True)
-    assert plan.argv[-2:] == ["--model", "claude-other"]
-
-
-@pytest.mark.parametrize("status", ["failed", "accepted", "rejected"])
-def test_start_refuses_final_tasks_fr_start_1(ctx, project, status):
-    fake_task(project, "demo", status)
-    calls = []
-    with pytest.raises(HermeticError, match="final"):
-        commands.start(ctx, "demo", exec_fn=calls.append)
-    assert calls == []
-
-
-def test_start_refuses_without_terminal_fr_start_1(ctx, project):
-    fake_task(project, "demo")
-    calls = []
-    with pytest.raises(HermeticError, match="interactive terminal") as exc:
-        commands.start(ctx, "demo", exec_fn=calls.append, isatty=lambda: False)
-    assert "hermetic start demo" in exc.value.hint
-    assert calls == []
-
-
-def test_start_requires_task(ctx):
-    with pytest.raises(HermeticError, match="task name is required"):
-        commands.start(ctx, None, exec_fn=lambda plan: None)
+def test_no_start_command():
+    """Hermetic does not start Claude Code sessions."""
+    assert not hasattr(commands, "start")
 
 
 # fail / accept / reject -------------------------------------------------------------
@@ -276,7 +231,6 @@ def test_agent_other_task_refused_fr_ag_1(project):
         lambda: commands.run_task(actx, "other", lambda s: None),
         lambda: commands.fail(actx, "other", "x"),
         lambda: commands.status(actx, "other"),
-        lambda: commands.start(actx, "other", exec_fn=lambda p: None),
     ):
         with pytest.raises(HermeticError, match="may not act on 'other'"):
             attempt()

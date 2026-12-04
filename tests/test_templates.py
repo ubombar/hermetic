@@ -17,9 +17,9 @@ def test_claude_rules_fixed_rules():
         "Commit your work",
         "hermetic run",
         'hermetic fail --reason "<why>"',
-        "message the `hermetic` session",
+        "message the coordinator session",
+        "Never edit `.claude/`",
         "Never retry indefinitely",
-        "standalone commands",
         "longest Bash timeout",
         "background",
         "`hermetic status` shows your own task",
@@ -29,7 +29,8 @@ def test_claude_rules_fixed_rules():
 
 def test_coordinator_instructions():
     text = render("COORDINATOR.md")
-    assert "Never run `hermetic start`" in text
+    assert "hermetic start" not in text
+    assert "start the task session yourself" in text
     assert "only on the researcher's explicit decision" in text
     assert "as information" in text
     assert "Never do research yourself" in text

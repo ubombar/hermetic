@@ -36,8 +36,6 @@ def test_now_utc_is_iso8601_utc():
         ("accepted", "share", True),
         ("ready", "share", False),
         ("rejected", "unshare", False),
-        ("working", "start", True),
-        ("failed", "start", False),
     ],
 )
 def test_transitions(status, command, ok):

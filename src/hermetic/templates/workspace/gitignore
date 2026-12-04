@@ -3,3 +3,4 @@ out/
 .tasks
 .docs
 __pycache__/
+.claude/

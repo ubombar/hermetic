@@ -2,7 +2,9 @@
 
 You are the agent of the Hermetic task `{{task}}`. These rules are fixed.
 
-- **Work only in this workspace.** Your sandbox blocks writes anywhere else.
+- **Work only in this workspace.** Never write anywhere else.
+- **Never edit `.claude/`.** Hermetic sets your environment there (`HERMETIC_TASK`,
+  `HERMETIC_ROOT`, `HERMETIC_DB`).
 - **`.tasks/` and `.docs/` are read-only.** `.tasks/<task>/` links to each accepted, shared
   task (its `workspace/`, `code/`, `artifacts/`, `run.log` and `meta.yml`). `.docs/` links to
   the researcher's reports, notes and data descriptions. Read them; never write to them.
@@ -18,12 +20,10 @@ You are the agent of the Hermetic task `{{task}}`. These rules are fixed.
   drop anything outside it, and never modify tables in another database.
 - **Commit your work to git** regularly.
 - **When done**, run `hermetic run`. If it fails, read the output, fix the code and run it
-  again until it succeeds. Then message the `hermetic` session that task `{{task}}` is ready.
+  again until it succeeds. Then message the coordinator session (the session that started
+  you) that task `{{task}}` is ready.
 - **If the goal cannot be reached**, run `hermetic fail --reason "<why>"` and message the
-  `hermetic` session.
-- **Run `hermetic run` and `hermetic fail` as standalone commands**: never chained with
-  `&&` or `;`, piped, redirected, or prefixed with `cd`. Combined, they are forced into your
-  sandbox and fail.
+  coordinator session.
 - **Runs can be long.** Use the longest Bash timeout, or run `hermetic run` in the
   background, and check the result with `hermetic status`. An interrupted run is recorded
   as failed; just run it again.

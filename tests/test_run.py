@@ -220,7 +220,7 @@ def test_snapshot_excludes_and_keeps_symlinks_fr_run_4_sr_2(ctx, project, task, 
     (ws / "data_link").symlink_to("data")
     (ws / "out").mkdir()
     (ws / "out" / "old.txt").write_text("x")
-    (ws / ".claude").mkdir()
+    (ws / ".claude").mkdir(exist_ok=True)
     (ws / "__pycache__").mkdir()
     (ws / "lib").mkdir()
     (ws / "lib" / "helper.py").write_text("X = 1\n")

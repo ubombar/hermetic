@@ -1,6 +1,6 @@
 [project]
 name = "hermetic"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hermetic: traceable research tasks for sandboxed Claude Code agents."
 readme = "docs/README.md"
 requires-python = ">=3.13"

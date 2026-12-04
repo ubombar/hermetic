@@ -11,7 +11,7 @@ def test_paths_under_hermetic(tmp_path):
     p = Project(tmp_path)
     assert p.task_dir("demo") == tmp_path / ".hermetic/tasks/demo"
     assert p.workspace("demo") == tmp_path / ".hermetic/tasks/demo/workspace"
-    assert p.settings_file("demo").name == "claude-settings.json"
+    assert p.settings_file("demo") == p.workspace("demo") / ".claude" / "settings.json"
     assert p.workspace_task_link("demo", "other") == p.workspace("demo") / ".tasks/other"
     with pytest.raises(HermeticError):
         p.task_dir("../x")

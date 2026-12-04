@@ -1,3 +1,3 @@
-"""Hermetic: traceable research tasks for sandboxed Claude Code agents."""
+"""Hermetic: traceable research tasks for Claude Code agents."""
 
 __version__ = "0.1.0"

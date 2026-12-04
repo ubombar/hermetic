@@ -1,9 +1,7 @@
 """One function per command; agent restrictions (FR-AG-1, FR-AG-2)."""
 
 import os
-import shutil
 import subprocess
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from importlib import resources
@@ -26,7 +24,7 @@ from hermetic.meta import (
     write_meta,
 )
 from hermetic.names import validate_task_name
-from hermetic.project import ENV_DB, ENV_ROOT, ENV_TASK, Project, find_project
+from hermetic.project import ENV_TASK, Project, find_project
 
 COORDINATOR_IMPORT = "@.hermetic/COORDINATOR.md"
 BRIEF_PLACEHOLDER = "TODO: the coordinator writes the research brief here, with the researcher."
@@ -53,21 +51,12 @@ class Context:
         return self.env.get(ENV_TASK) or None
 
 
-@dataclass(frozen=True)
-class StartPlan:
-    task: str
-    argv: list[str]
-    env: dict[str, str]
-    cwd: Path
-
-
 @dataclass
 class InitResult:
     root: Path
     created: list[str] = field(default_factory=list)
 
 
-ExecFn = Callable[[StartPlan], None]
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -90,7 +79,7 @@ def refuse_agent(ctx: Context, command: str) -> None:
     if ctx.agent_task:
         raise HermeticError(
             f"'hermetic {command}' cannot be run from a task session ({ENV_TASK}={ctx.agent_task})",
-            hint="ask the researcher or the coordinator session 'hermetic' to do it",
+            hint="ask the researcher or the coordinator session to do it",
         )
 
 
@@ -232,56 +221,6 @@ def _create_workspace(project: Project, task: str, brief: str | None, runner: Ru
         workspace,
         "'git commit'",
     )
-
-
-def default_exec(plan: StartPlan) -> None:
-    """Replace the current process with Claude Code."""
-    if shutil.which(plan.argv[0], path=plan.env.get("PATH")) is None:
-        raise HermeticError(f"{plan.argv[0]!r} is not on PATH", hint="install Claude Code")
-    os.chdir(plan.cwd)
-    os.execvpe(plan.argv[0], plan.argv, plan.env)
-
-
-def plan_start(ctx: Context, task: str | None) -> StartPlan:
-    """FR-START-1: refuse final tasks, refresh links and settings, build the command."""
-    project, config = open_project(ctx)
-    name = resolve_task(ctx, project, task)
-    with locked(ctx, project, "start", name):
-        check_transition(read_meta(project.meta_file(name)), "start")
-        links.refresh(project, config)
-    argv = [
-        "claude",
-        "--settings",
-        str(project.settings_file(name)),
-        "--remote-control",
-        name,
-        "--model",
-        config.model,
-    ]
-    env = {
-        **ctx.env,
-        ENV_TASK: name,
-        ENV_ROOT: str(project.root),
-        ENV_DB: f"test__{name}",
-    }
-    return StartPlan(name, argv, env, project.workspace(name))
-
-
-def start(
-    ctx: Context,
-    task: str | None,
-    exec_fn: ExecFn = default_exec,
-    isatty: Callable[[], bool] = lambda: sys.stdin.isatty(),
-) -> StartPlan:
-    plan = plan_start(ctx, task)
-    if not isatty():
-        raise HermeticError(
-            "'hermetic start' needs an interactive terminal (stdin is not a TTY)",
-            hint=f"the researcher runs 'hermetic start {plan.task}' in a terminal; "
-            "sessions must not run it",
-        )
-    exec_fn(plan)
-    return plan
 
 
 def run_task(ctx: Context, task: str | None, echo: run.Echo) -> run.RunOutcome:

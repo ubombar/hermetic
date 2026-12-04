@@ -127,7 +127,7 @@ def test_as_4_unshare_share(accepted_demo: Hermetic):
     h("unshare", "demo")
     assert not os.path.lexists(link)
     assert h.meta("demo").shared is False
-    assert "Edit(" in h.project.settings_file("second").read_text()
+    assert '"HERMETIC_TASK": "second"' in h.project.settings_file("second").read_text()
     h("share", "demo")
     assert link.is_symlink()
     assert h.meta("demo").shared is True
@@ -157,7 +157,7 @@ def test_as_5_failing_run(h: Hermetic, main_py: str, cause: str):
 
 
 def test_as_6_fail_and_reject(h: Hermetic):
-    """AS-6: fail and reject give final statuses with reasons; frozen; run and start refused."""
+    """AS-6: fail and reject give final statuses with reasons; frozen; run refused."""
     h("new", "one")
     h("new", "two")
     h(
@@ -175,8 +175,7 @@ def test_as_6_fail_and_reject(h: Hermetic):
         assert (meta.status, meta.reason) == (status, reason)
         assert meta.decided
         assert read_only(h.project.task_dir(task))
-        assert "error:" in h("run", task, ok=False).stderr
-        assert "final" in h("start", task, ok=False).stderr
+        assert "final" in h("run", task, ok=False).stderr
 
 
 SLOW_MAIN = (

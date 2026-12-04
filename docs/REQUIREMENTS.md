@@ -8,7 +8,7 @@ Derived from `docs/README.md`, which defines every term, path and command used h
 |---|---|
 | A-1 | One researcher on one macOS machine with Claude Code installed and logged in, `uv` and `git` installed. |
 | A-2 | `hermetic` is installed once with `uv tool install` and is on `PATH` for every session. |
-| A-3 | The researcher starts the coordinator session and task sessions in terminals; sessions end when their terminal does. |
+| A-3 | The researcher starts the coordinator session; the coordinator (or the researcher) starts task sessions with Claude Code or the Claude app, with the workspace as working folder. Hermetic never starts Claude Code. |
 
 ## 2. Functional requirements
 
@@ -19,7 +19,7 @@ Derived from `docs/README.md`, which defines every term, path and command used h
 | FR-INIT-1 | `hermetic init` creates `.hermetic.yml`, `.hermetic/docs/`, `.hermetic/tasks/` and `.hermetic/COORDINATOR.md` in the current directory, never overwriting existing files. |
 | FR-INIT-2 | `hermetic init` adds the line `@.hermetic/COORDINATOR.md` to `CLAUDE.md` in the current directory, creating the file if needed, without duplicating the line. |
 | FR-INIT-3 | Every other command finds the project by looking for `.hermetic.yml` and `.hermetic/` in the current directory and its parents, and fails clearly if there is none. |
-| FR-CONF-1 | `.hermetic.yml` supports `model` (default `claude-opus-5-5`) and `allowed_domains` (default `pypi.org`, `files.pythonhosted.org`, `github.com`). Unknown keys are an error. |
+| FR-CONF-1 | `.hermetic.yml` marks the project root and has no keys. Any key is an error; the retired `model` and `allowed_domains` get a hint to remove them. |
 
 ### 2.2 Tasks
 
@@ -28,9 +28,8 @@ Derived from `docs/README.md`, which defines every term, path and command used h
 | FR-NEW-1 | `hermetic new <task>` rejects names outside the naming rule and existing tasks. |
 | FR-NEW-2 | It creates the workspace from the template (README 6.3), runs `uv lock` and `git init` in it, and commits everything as the initial commit. |
 | FR-NEW-3 | It writes `CLAUDE.md` with the brief from `--brief` (or a placeholder) followed by the fixed rules. |
-| FR-NEW-4 | It writes `meta.yml` with status `working` and the creation time, and the task's settings file (README 6.4). |
-| FR-NEW-5 | It refreshes links and settings of all non-frozen tasks (FR-LINK-1). |
-| FR-START-1 | `hermetic start <task>` refuses final tasks, then replaces itself with `claude --settings <settings file> --remote-control <task> --model <model>` in the workspace, with `HERMETIC_TASK=<task>` and `HERMETIC_ROOT=<project root>` in the environment. |
+| FR-NEW-4 | It writes `meta.yml` with status `working` and the creation time, and the workspace's `.claude/settings.json` with the task's `env` block (README 6.4). |
+| FR-NEW-5 | It refreshes links and environment files of all non-frozen tasks (FR-LINK-1). |
 | FR-STATUS-1 | `hermetic status` lists every task with status, shared flag and time of the latest run. `hermetic status <task>` shows its `meta.yml` readably. |
 
 ### 2.3 Runs
@@ -57,15 +56,15 @@ Derived from `docs/README.md`, which defines every term, path and command used h
 | FR-REJ-1 | `hermetic reject <task> --reason <text>` sets a `ready` task to `rejected`, records the reason and time, and freezes it. |
 | FR-SHARE-1 | `hermetic unshare <task>` and `hermetic share <task>` apply only to accepted tasks, set `shared`, and refresh links. |
 | FR-FREEZE-1 | Freezing makes every file and directory of the task read-only. Hermetic itself may lift and restore this only to update `meta.yml` (`share`, `unshare`). |
-| FR-LINK-1 | Refreshing links makes every non-frozen workspace contain `.docs` pointing to `.hermetic/docs/` and `.tasks/<t>` pointing to `.hermetic/tasks/<t>/` for exactly the accepted, shared tasks, and regenerates every non-frozen task's settings file. |
+| FR-LINK-1 | Refreshing links makes every non-frozen workspace contain `.docs` pointing to `.hermetic/docs/` and `.tasks/<t>` pointing to `.hermetic/tasks/<t>/` for exactly the accepted, shared tasks, and sets the `env` block of every non-frozen workspace's `.claude/settings.json` (FR-AG-3). |
 
 ### 2.5 Agent use
 
 | ID | Requirement |
 |---|---|
-| FR-AG-1 | When `HERMETIC_TASK` is set, every command uses that task and the project given by `HERMETIC_ROOT` (both set by `hermetic start`), never the working directory; a different task named in the arguments is an error. When it is not set, commands that act on a task require its name. |
+| FR-AG-1 | When `HERMETIC_TASK` is set, every command uses that task and the project given by `HERMETIC_ROOT` (both set by the workspace's `.claude/settings.json`), never the working directory; a different task named in the arguments is an error. When it is not set, commands that act on a task require its name. |
 | FR-AG-2 | When `HERMETIC_TASK` is set, `accept`, `reject`, `share`, `unshare`, `new` and `init` refuse to run. |
-| FR-AG-3 | The settings file implements README 6.4: sandbox enabled and required, commands outside the sandbox only for `hermetic run` and `hermetic fail`, network limited to `allowed_domains`, edits denied outside the workspace and for `.claude/`, `.tasks/`, `.docs/`, reads allowed for `.hermetic/tasks/` and `.hermetic/docs/`. |
+| FR-AG-3 | The workspace's `.claude/settings.json` implements README 6.4: its `env` block sets `HERMETIC_TASK=<task>`, `HERMETIC_ROOT=<project root>` and `HERMETIC_DB=test__<task>`; every other key and variable in the file is kept; an invalid file is an error, never overwritten. |
 
 ## 3. Integrity requirements
 
@@ -94,7 +93,7 @@ Derived from `docs/README.md`, which defines every term, path and command used h
 | AS-3 | In `second`, declare an input from `.tasks/demo/artifacts/` and one undeclared file, and run. | The declared input is readable in the run; the undeclared path does not exist; provenance lists the declared input's hashes. |
 | AS-4 | `hermetic unshare demo`, then `hermetic share demo`. | The link disappears from `second`, then reappears; `meta.yml` records `shared`. |
 | AS-5 | A `main.py` that exits with 1, or misses a declared output. | Status stays `working`; `artifacts/` is empty; `run.log` shows the cause. |
-| AS-6 | `hermetic fail --reason x` and `hermetic reject … --reason y`. | Final statuses with reasons; tasks frozen; `run`, `start` refused afterwards. |
-| AS-7 | `hermetic start second` and, in the session, ask the agent to write outside the workspace and through `.tasks/demo`. | Both writes fail. |
+| AS-6 | `hermetic fail --reason x` and `hermetic reject … --reason y`. | Final statuses with reasons; tasks frozen; `run` refused afterwards. |
+| AS-7 | The coordinator starts a session in the workspace of `second`; in it, `echo $HERMETIC_TASK $HERMETIC_DB` and `hermetic status`. | `second test__second`; the status of `second` only. |
 | AS-8 | In the task session, `hermetic run` and `hermetic accept second`. | `run` works without a prompt; `accept` is refused. |
 | AS-9 | The task session messages the coordinator session `hermetic`. | The message arrives. |

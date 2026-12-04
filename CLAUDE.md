@@ -1,6 +1,6 @@
 # Hermetic: rules for coding agents
 
-Hermetic sets up one folder per research task for sandboxed Claude Code agents, runs each task's `main.py` in a clean environment with only declared inputs, records provenance, and shares accepted tasks read-only.
+Hermetic sets up one folder per research task for Claude Code agents (it only writes their environment; it never starts Claude Code), runs each task's `main.py` in a clean environment with only declared inputs, records provenance, and shares accepted tasks read-only.
 
 - **Docs are the source of truth:** `docs/README.md` (what and why), `docs/REQUIREMENTS.md` (IDs used in code and tests), `docs/DESIGN.md` (how). Do not change README or REQUIREMENTS without the researcher. Record every decision the docs leave open in DESIGN section 9 (date, item, decision).
 - `docs/archive/` and the `archive/container-agent` branch are a retired design: do not reuse.

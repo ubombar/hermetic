@@ -1,4 +1,4 @@
-"""Refreshing `.docs` and `.tasks/` links and settings files of non-frozen tasks (FR-LINK-1)."""
+"""Refreshing `.docs`, `.tasks/` links and the environment file of non-frozen tasks (FR-LINK-1)."""
 
 import os
 import stat
@@ -47,11 +47,11 @@ def refresh_workspace(project: Project, task: str, shared: list[str]) -> None:
 
 
 def refresh(project: Project, config: Config) -> None:
-    """Update links and settings of every task that is not frozen."""
+    """Update links and the environment file of every task that is not frozen."""
     metas = {t: read_meta(project.meta_file(t)) for t in project.task_names()}
     shared = shared_tasks(metas)
     for task, meta in metas.items():
         if meta.frozen:
             continue
         refresh_workspace(project, task, shared)
-        write_settings(project, task, config)
+        write_settings(project, task)

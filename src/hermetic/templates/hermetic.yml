@@ -1,10 +1,5 @@
-# Hermetic configuration.
-
-# Model for task sessions started with `hermetic start`.
-model: claude-opus-5-5
-
-# Domains task sessions may reach. Add your data sources (for example a ClickHouse host).
-allowed_domains:
-  - pypi.org
-  - files.pythonhosted.org
-  - github.com
+# Hermetic project marker. Hermetic has no settings here.
+#
+# Task sessions are ordinary Claude Code sessions whose working folder is the task's
+# workspace, with your own Claude Code settings. Hermetic writes the task's environment
+# (HERMETIC_TASK, HERMETIC_ROOT, HERMETIC_DB) to the workspace's .claude/settings.json.

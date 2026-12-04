@@ -15,7 +15,7 @@ from hermetic.project import Project
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hermetic",
-        description="Traceable research tasks for sandboxed Claude Code agents.",
+        description="Traceable research tasks for Claude Code agents.",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
@@ -24,9 +24,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("new", help="create a task")
     p.add_argument("task")
     p.add_argument("--brief", help="the research brief written into the task's CLAUDE.md")
-
-    p = sub.add_parser("start", help="start Claude Code for a task in this terminal")
-    p.add_argument("task", nargs="?")
 
     p = sub.add_parser("run", help="run a task's main.py from a snapshot")
     p.add_argument("task", nargs="?")
@@ -57,16 +54,9 @@ def _notify(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-STANDALONE_HINT = (
-    "run 'hermetic run' / 'hermetic fail' as a standalone command, not combined with other commands"
-)
-
-
 def _print_os_error(exc: OSError) -> None:
     where = f": {exc.filename}" if exc.filename else ""
     print(f"error: {exc.strerror or exc}{where}", file=sys.stderr)
-    if isinstance(exc, PermissionError) and ".hermetic" in str(exc.filename or ""):
-        print(f"hint: {STANDALONE_HINT}", file=sys.stderr)
 
 
 def _echo(text: str) -> None:
@@ -152,18 +142,16 @@ def dispatch(args: argparse.Namespace, ctx: commands.Context) -> int:
             else:
                 print(f"Hermetic is already initialised in {result.root}; nothing changed")
             print(
-                "next: put material into .hermetic/docs/ and start the coordinator with "
-                "'claude --remote-control hermetic'"
+                "next: put material into .hermetic/docs/ and start the coordinator session "
+                "in this folder"
             )
         case "new":
             workspace = commands.new(ctx, args.task, args.brief)
             print(f"created task {args.task!r} in {workspace}")
             print(
-                f"next: write the brief in {workspace / 'CLAUDE.md'}, then "
-                f"'hermetic start {args.task}'"
+                f"next: write the brief in {workspace / 'CLAUDE.md'}, then start a Claude Code "
+                f"session whose working folder is {workspace}"
             )
-        case "start":
-            commands.start(ctx, args.task)
         case "run":
             outcome = commands.run_task(ctx, args.task, _echo)
             if outcome.success:

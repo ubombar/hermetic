@@ -61,7 +61,8 @@ class Project:
         return self.task_dir(task) / "meta.yml"
 
     def settings_file(self, task: str) -> Path:
-        return self.task_dir(task) / "claude-settings.json"
+        """Claude Code project settings in the workspace; Hermetic owns only its `env` keys."""
+        return self.workspace(task) / ".claude" / "settings.json"
 
     def code_dir(self, task: str) -> Path:
         return self.task_dir(task) / "code"
@@ -170,13 +171,15 @@ def find_project(cwd: Path, env: Mapping[str, str]) -> Project:
         if not root_value:
             raise HermeticError(
                 f"{ENV_TASK} is set but {ENV_ROOT} is not",
-                hint="start task sessions with 'hermetic start <task>', which sets both",
+                hint="task sessions get both from the env block of the workspace's "
+                ".claude/settings.json, which 'hermetic new' writes",
             )
         root = Path(root_value)
         if not is_project_root(root):
             raise HermeticError(
                 f"{ENV_ROOT}={root_value} is not a Hermetic project",
-                hint="start task sessions with 'hermetic start <task>' from the project",
+                hint="fix the env block of the workspace's .claude/settings.json "
+                "(written by 'hermetic new')",
             )
         return Project(root.resolve())
     start = cwd.resolve()

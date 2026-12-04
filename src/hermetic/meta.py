@@ -22,7 +22,6 @@ FINAL = frozenset({FAILED, ACCEPTED, REJECTED})
 ALLOWED_FROM: dict[str, frozenset[str]] = {
     "run": frozenset({WORKING, READY}),
     "fail": frozenset({WORKING, READY}),
-    "start": frozenset({WORKING, READY}),
     "accept": frozenset({READY}),
     "reject": frozenset({READY}),
     "share": frozenset({ACCEPTED}),
