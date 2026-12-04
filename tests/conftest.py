@@ -1,61 +1,48 @@
-"""Shared fixtures: projects in temporary directories, never in the repository."""
+"""Shared fixtures: throwaway git repos in tmp_path, never in this repository."""
 
-import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from hermetic import commands
-from hermetic.meta import Meta, write_meta
-from hermetic.project import Project
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.com",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
 
 
-def make_ctx(cwd: Path, **extra: str) -> commands.Context:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HERMETIC_")}
-    env.update(extra)
-    return commands.Context(cwd=cwd, env=env)
+def sh(cwd: Path, *args: str) -> str:
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
-def agent_ctx(project: Project, task: str, cwd: Path | None = None) -> commands.Context:
-    return make_ctx(
-        cwd or project.workspace(task), HERMETIC_TASK=task, HERMETIC_ROOT=str(project.root)
-    )
+def commit_all(repo: Path, message: str = "test") -> None:
+    sh(repo, "git", "add", "-A")
+    sh(repo, "git", "commit", "-q", "-m", message)
 
 
-@pytest.fixture
-def root(tmp_path: Path) -> Path:
-    path = tmp_path / "proj"
-    path.mkdir()
-    return path
-
-
-@pytest.fixture
-def project(root: Path) -> Project:
-    commands.init(make_ctx(root))
-    return Project(root.resolve())
+@pytest.fixture(autouse=True)
+def git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in GIT_ENV.items():
+        monkeypatch.setenv(key, value)
 
 
 @pytest.fixture
-def ctx(project: Project) -> commands.Context:
-    return make_ctx(project.root)
+def git_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "research"
+    repo.mkdir()
+    sh(repo, "git", "init", "-q", "-b", "main")
+    sh(repo, "git", "commit", "-q", "--allow-empty", "-m", "init")
+    return repo.resolve()
 
 
-def fake_task(project: Project, name: str, status: str = "working", shared: bool | None = None):
-    """A task folder with a workspace and meta.yml, without running uv or git."""
-    project.workspace(name).mkdir(parents=True)
-    write_meta(
-        project.meta_file(name),
-        Meta(task=name, created="2026-12-03T00:00:00Z", status=status, shared=shared),
-    )
+@pytest.fixture
+def initialised(git_repo: Path) -> Path:
+    from hermetic.init import init
 
-
-def write_workspace(project: Project, task: str, main_py: str, manifest: str) -> None:
-    ws = project.workspace(task)
-    (ws / "main.py").write_text(main_py)
-    (ws / "manifest.yml").write_text(manifest)
-
-
-def run(ctx: commands.Context, task: str | None):
-    lines: list[str] = []
-    outcome = commands.run_task(ctx, task, lines.append)
-    return outcome, "".join(lines)
+    init(git_repo)
+    commit_all(git_repo, "hermetic init")
+    return git_repo

@@ -1,40 +1,24 @@
-"""Template texts (README 6.3, 6.5)."""
+import ast
 
-from hermetic.commands import render
-
-
-def test_claude_rules_fixed_rules():
-    text = render("claude_rules.md", "demo")
-    assert "`demo`" in text and "{{task}}" not in text
-    for phrase in (
-        "Work only in this workspace",
-        "read-only",
-        "Declare every input",
-        "HERMETIC_OUT_DIR",
-        "Use only the database named by `HERMETIC_DB`",
-        "CREATE DATABASE IF NOT EXISTS",
-        "never modify tables in another database",
-        "Commit your work",
-        "hermetic run",
-        'hermetic fail --reason "<why>"',
-        "message the coordinator session",
-        "Never edit `.claude/`",
-        "Never retry indefinitely",
-        "longest Bash timeout",
-        "background",
-        "`hermetic status` shows your own task",
-    ):
-        assert phrase in text, phrase
+from hermetic import templates
 
 
-def test_coordinator_instructions():
-    text = render("COORDINATOR.md")
-    assert "hermetic start" not in text
-    assert "start the task session yourself" in text
-    assert "only on the researcher's explicit decision" in text
-    assert "as information" in text
-    assert "Never do research yourself" in text
+def test_render_replaces_known_placeholders_once():
+    text = "{{QUESTION_ID}} {{QUESTION}} {{OTHER}}"
+    out = templates.render(text, {"QUESTION_ID": "Q0001", "QUESTION": "about {{QUESTION_ID}}"})
+    assert out == "Q0001 about {{QUESTION_ID}} {{OTHER}}"
 
 
-def test_workspace_template_names_task():
-    assert 'name = "demo"' in render("workspace/pyproject.toml", "demo")
+def test_claude_md_template_has_placeholders():
+    text = templates.claude_md_template()
+    for name in ("QUESTION_ID", "PARENTS", "QUESTION"):
+        assert "{{" + name + "}}" in text
+
+
+def test_notebook_is_valid_python_with_question_id():
+    source = templates.notebook("Q0042")
+    ast.parse(source)
+    assert '"Q0042"' in source
+    assert "{{" not in source
+    assert '"marimo==0.26.1"' in source
+    assert 'log_comment": f"{QUESTION}/{RUN}"' in source

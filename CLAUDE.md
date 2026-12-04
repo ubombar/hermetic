@@ -1,11 +1,12 @@
-# Hermetic: rules for coding agents
+# hermetic: rules for coding agents
 
-Hermetic sets up one folder per research task for Claude Code agents (it only writes their environment; it never starts Claude Code), runs each task's `main.py` in a clean environment with only declared inputs, records provenance, and shares accepted tasks read-only.
+hermetic gives each research question a workspace (`CLAUDE.md` + marimo notebook), starts a Claude Code session for it in its own git worktree, and turns a committed notebook into an immutable run record (`report.html`, artifacts, `run.json`) backed by ClickHouse's query log.
 
-- **Docs are the source of truth:** `docs/README.md` (what and why), `docs/REQUIREMENTS.md` (IDs used in code and tests), `docs/DESIGN.md` (how). Do not change README or REQUIREMENTS without the researcher. Record every decision the docs leave open in DESIGN section 9 (date, item, decision).
-- `docs/archive/` and the `archive/container-agent` branch are a retired design: do not reuse.
-- **Commands:** `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run ruff format`.
-- **Module boundaries** (DESIGN section 2, `src/hermetic/`): `errors`, `names`, `project` (the only place paths under `.hermetic/` are built; root discovery; lock), `config`, `fsutil` (never follows symlinks), `manifest`, `meta`, `settings`, `links`, `run`, `commands` (one function per command, agent restrictions), `cli` (the only module that prints), `templates/` (packaged with the wheel).
-- Standard library plus PyYAML only. Errors are `HermeticError(message, hint)`.
-- Tests: unit tests per module and end-to-end tests (AS-1 to AS-6) with real uv and git in `tmp_path`; put requirement IDs in test names or docstrings.
-- Never run `hermetic init` or create `.hermetic/` in this repository; use temporary directories. Never run git inside a workspace except in `hermetic new` (SR-3).
+- **Docs:** `docs/SPEC.md` is the source of truth; do not change it without the researcher. Record every decision the spec leaves open in `docs/DECISIONS.md` (date, item, decision). `docs/README.md` covers install, use, tests and the manual checks.
+- `docs/archive/` and the `archive/*` branches are retired designs: do not reuse.
+- **Commands:** `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run ruff format`. End-to-end tests need ClickHouse (see README) and are skipped without `HERMETIC_CLICKHOUSE_USER`.
+- **Modules** (`src/hermetic/`): one per command (`init`, `new`, `agent`, `explore`, `run`), plus `git` (git CLI via subprocess), `clickhouse`, `templates`, `repo` (layout under `.hermetic/` and IDs), `errors`, and `cli` (click; the only module that prints, except `explore`'s `echo` callback). Templates are package data in `src/hermetic/templates/`.
+- Dependencies: `click`, `clickhouse-connect`, `websockets`. marimo is never a dependency: always `uvx marimo@0.26.1` via `hermetic.MARIMO`.
+- Errors are `HermeticError(message)`, one line saying what to do.
+- Do not change the `claude` command lines in `agent.py` (SPEC §7, verified behaviour).
+- Tests use throwaway git repos in `tmp_path`; put SPEC section or DoD numbers in docstrings. Never run `hermetic init` in this repository.

@@ -1,6 +1,0 @@
-out/
-.venv/
-.tasks
-.docs
-__pycache__/
-.claude/

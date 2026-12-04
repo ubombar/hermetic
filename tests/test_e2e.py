@@ -1,256 +1,193 @@
-"""End-to-end acceptance scenarios AS-1 to AS-6 with the real CLI, uv and git."""
+"""End-to-end Definition of Done (SPEC §9, items 1-8): real git, uv, marimo and ClickHouse.
 
+Skipped unless HERMETIC_CLICKHOUSE_USER is set; see docs/README.md for a docker command.
+"""
+
+import hashlib
+import json
 import os
-import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
+from conftest import commit_all, sh
 
-from hermetic.meta import read_meta
-from hermetic.project import Project
+from hermetic import templates
+from hermetic.clickhouse import Connection
 
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.skipif(
+        not os.environ.get("HERMETIC_CLICKHOUSE_USER"),
+        reason="needs ClickHouse: set HERMETIC_CLICKHOUSE_* (see docs/README.md)",
+    ),
+]
 
-class Hermetic:
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.project = Project(root.resolve())
-
-    def __call__(self, *args: str, ok: bool = True, cwd: Path | None = None, **env: str):
-        base = {k: v for k, v in os.environ.items() if not k.startswith("HERMETIC_")}
-        done = subprocess.run(
-            [sys.executable, "-m", "hermetic.cli", *args],
-            cwd=cwd or self.root,
-            env={**base, **env},
-            text=True,
-            capture_output=True,
-        )
-        if ok:
-            assert done.returncode == 0, done.stdout + done.stderr
-        else:
-            assert done.returncode != 0, done.stdout + done.stderr
-        return done
-
-    def meta(self, task: str):
-        return read_meta(self.project.meta_file(task))
-
-
-def read_only(path: Path) -> bool:
-    for dirpath, dirnames, filenames in os.walk(path):
-        for name in [*dirnames, *filenames]:
-            full = os.path.join(dirpath, name)
-            if not os.path.islink(full) and os.lstat(full).st_mode & 0o222:
-                return False
-    return True
-
-
-@pytest.fixture
-def h(tmp_path: Path) -> Hermetic:
-    root = tmp_path / "project"
-    root.mkdir()
-    hermetic = Hermetic(root)
-    hermetic("init")
-    return hermetic
-
-
-@pytest.fixture
-def accepted_demo(h: Hermetic) -> Hermetic:
-    h("new", "demo")
-    h("run", "demo")
-    h("accept", "demo")
-    return h
-
-
-def test_as_1_init_new_run(h: Hermetic):
-    """AS-1: init, new demo, run demo on the template -> ready with artifacts, code, run.log."""
-    h("new", "demo")
-    done = h("run", "demo")
-    assert "succeeded" in done.stdout
-    p = h.project
-    assert (p.artifacts_dir("demo") / "hello.txt").is_file()
-    assert (p.code_dir("demo") / "main.py").is_file()
-    assert p.run_log("demo").is_file()
-    assert h.meta("demo").status == "ready"
-
-
-def test_as_2_accept_then_new(accepted_demo: Hermetic):
-    """AS-2: accept demo, new second -> demo frozen; second has .tasks/demo and .docs."""
-    h = accepted_demo
-    h("new", "second")
-    p = h.project
-    assert h.meta("demo").status == "accepted"
-    assert read_only(p.task_dir("demo"))
-    link = p.workspace_task_link("second", "demo")
-    assert link.is_symlink() and (link / "artifacts" / "hello.txt").is_file()
-    assert p.workspace_docs_link("second").is_symlink()
-
-
-def test_as_3_declared_and_undeclared_inputs(accepted_demo: Hermetic):
-    """AS-3: a declared input is readable in the run; an undeclared one does not exist."""
-    h = accepted_demo
-    h("new", "second")
-    p = h.project
-    (p.docs_dir / "undeclared.md").write_text("secret")
-    ws = p.workspace("second")
-    (ws / "manifest.yml").write_text(
-        "description: d\nmethodology: m\n"
-        "inputs:\n  - .tasks/demo/artifacts/hello.txt\noutputs:\n  - result.txt\n"
+TEST_CELLS = """
+@app.cell
+def _(client):
+    client.command(
+        "CREATE OR REPLACE TABLE t ENGINE = MergeTree ORDER BY n AS "
+        "SELECT number AS n, number % 7 AS k FROM src.x WHERE number % 2 = 0"
     )
-    (ws / "main.py").write_text(
-        "import os, pathlib\n"
-        "out = pathlib.Path(os.environ['HERMETIC_OUT_DIR'])\n"
-        "text = pathlib.Path('.tasks/demo/artifacts/hello.txt').read_text()\n"
-        "seen = os.path.exists('.docs/undeclared.md')\n"
-        "(out / 'result.txt').write_text(f'{len(text)} {seen}')\n"
-    )
-    assert (ws / ".docs" / "undeclared.md").exists()  # visible in the workspace
-    h("run", cwd=ws, HERMETIC_TASK="second", HERMETIC_ROOT=str(p.root))
-    demo_hash = h.meta("demo").run["outputs"][0]["sha256"]
-    size = h.meta("demo").run["outputs"][0]["size"]
-    assert (p.artifacts_dir("second") / "result.txt").read_text() == f"{size} False"
-    run = h.meta("second").run
-    assert run["started_by"] == "agent"
-    assert run["inputs"] == {
-        ".tasks/demo/artifacts/hello.txt": [
-            {"path": ".tasks/demo/artifacts/hello.txt", "sha256": demo_hash}
-        ]
-    }
+    summary = client.query_df("SELECT k, count() AS c FROM t GROUP BY k ORDER BY k")
+    return (summary,)
 
 
-def test_as_4_unshare_share(accepted_demo: Hermetic):
-    """AS-4: unshare removes the link from second, share restores it; meta records shared."""
-    h = accepted_demo
-    h("new", "second")
-    link = h.project.workspace_task_link("second", "demo")
-    h("unshare", "demo")
-    assert not os.path.lexists(link)
-    assert h.meta("demo").shared is False
-    assert '"HERMETIC_TASK": "second"' in h.project.settings_file("second").read_text()
-    h("share", "demo")
-    assert link.is_symlink()
-    assert h.meta("demo").shared is True
-    assert read_only(h.project.task_dir("demo"))
+@app.cell
+def _(OUT, summary):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    summary.to_csv(OUT / "summary.csv", index=False)
+    _fig, _ax = plt.subplots()
+    _ax.bar(summary["k"], summary["c"])
+    _fig.savefig(OUT / "plot.png")
+    return
+"""
+
+FAILING_CELL = """
+@app.cell
+def _(client):
+    client.command("SELECT * FROM src.does_not_exist")
+"""
 
 
-@pytest.mark.parametrize(
-    ("main_py", "cause"),
-    [
-        ("import sys\nprint('bad things')\nsys.exit(1)\n", "main.py exited with code 1"),
-        ("print('forgot the output')\n", "declared output 'hello.txt' is missing"),
-    ],
-)
-def test_as_5_failing_run(h: Hermetic, main_py: str, cause: str):
-    """AS-5: exit 1 or a missing output -> working, empty artifacts, cause in run.log."""
-    h("new", "demo")
-    h("run", "demo")
-    (h.project.workspace("demo") / "main.py").write_text(main_py)
-    done = h("run", "demo", ok=False)
-    assert cause in done.stderr
-    assert h.meta("demo").status == "working"
-    assert os.listdir(h.project.artifacts_dir("demo")) == []
-    log = h.project.run_log("demo").read_text()
-    assert cause in log
-    if "bad things" in main_py:
-        assert "bad things" in log
+def test_notebook(ws: str, cells: str) -> str:
+    source = templates.notebook(ws).replace('"pandas",', '"pandas",\n#     "matplotlib",')
+    marker = '\nif __name__ == "__main__":'
+    return source.replace(marker, cells + "\n" + marker)
 
 
-def test_as_6_fail_and_reject(h: Hermetic):
-    """AS-6: fail and reject give final statuses with reasons; frozen; run refused."""
-    h("new", "one")
-    h("new", "two")
-    h(
-        "fail",
-        "--reason",
-        "x",
-        cwd=h.project.workspace("one"),
-        HERMETIC_TASK="one",
-        HERMETIC_ROOT=str(h.project.root),
-    )
-    h("run", "two")
-    h("reject", "two", "--reason", "y")
-    for task, status, reason in (("one", "failed", "x"), ("two", "rejected", "y")):
-        meta = h.meta(task)
-        assert (meta.status, meta.reason) == (status, reason)
-        assert meta.decided
-        assert read_only(h.project.task_dir(task))
-        assert "final" in h("run", task, ok=False).stderr
+test_notebook.__test__ = False  # a helper, not a test
 
 
-SLOW_MAIN = (
-    "import os, pathlib, time\n"
-    "pathlib.Path(os.environ['MARKER']).write_text(f'{os.getpid()} {os.getcwd()}')\n"
-    "time.sleep(120)\n"
-)
-
-
-def _start_slow_run(h: Hermetic, tmp_path: Path):
-    h("new", "demo")
-    h("run", "demo")
-    assert h.meta("demo").status == "ready"
-    (h.project.workspace("demo") / "main.py").write_text(SLOW_MAIN)
-    marker = tmp_path / "marker"
-    base = {k: v for k, v in os.environ.items() if not k.startswith("HERMETIC_")}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "hermetic.cli", "run", "demo"],
-        cwd=h.root,
-        env={**base, "MARKER": str(marker)},
+def hermetic(cwd: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "hermetic", *args],
+        cwd=cwd,
+        input=stdin if stdin is not None else "",
+        capture_output=True,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        timeout=900,
     )
-    deadline = time.monotonic() + 60
-    while not (marker.exists() and marker.read_text()):
-        assert proc.poll() is None, proc.communicate()
-        assert time.monotonic() < deadline, "main.py did not start"
-        time.sleep(0.05)
-    pid, cwd = marker.read_text().split(" ", 1)
-    return proc, int(pid), Path(cwd)
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+def run_folder(repo: Path, result: subprocess.CompletedProcess) -> Path:
+    ref = result.stdout.split("Run:")[1].split()[0]
+    return repo / ".hermetic" / "runs" / ref
 
 
-def test_interrupted_run_is_recorded_as_failed(h: Hermetic, tmp_path: Path):
-    """SIGTERM during a run kills main.py, records the failure, removes the run directory."""
-    proc, child, run_cwd = _start_slow_run(h, tmp_path)
-    # While the run is in progress, the records already say so.
-    meta = h.meta("demo")
-    assert meta.status == "working" and meta.run["in_progress"] is True
-    assert os.listdir(h.project.artifacts_dir("demo")) == []
-    assert "running since" in h("status").stdout
-    proc.send_signal(signal.SIGTERM)
-    _, err = proc.communicate(timeout=30)
-    assert proc.returncode == 1
-    assert "interrupted by SIGTERM" in err
-    meta = h.meta("demo")
-    assert meta.status == "working"
-    assert meta.run["failure"] == "interrupted by SIGTERM" and meta.run["success"] is False
-    assert "in_progress" not in meta.run and meta.run["finished"]
-    assert os.listdir(h.project.artifacts_dir("demo")) == []
-    assert "interrupted by SIGTERM" in h.project.run_log("demo").read_text()
-    assert not _alive(child)
-    assert not run_cwd.parent.exists()
+@pytest.fixture(scope="module")
+def ch():
+    client = Connection.from_env(os.environ).client()
+    client.command("CREATE DATABASE IF NOT EXISTS src")
+    client.command("CREATE OR REPLACE TABLE src.x (number UInt64) ENGINE = MergeTree ORDER BY ()")
+    client.command("INSERT INTO src.x SELECT number FROM numbers(1000)")
+    return client
 
 
-def test_killed_run_shows_as_interrupted(h: Hermetic, tmp_path: Path):
-    """A run whose hermetic process died leaves an in-progress marker shown as interrupted."""
-    proc, child, _ = _start_slow_run(h, tmp_path)
-    proc.kill()
-    proc.communicate(timeout=30)
-    try:
-        meta = h.meta("demo")
-        assert meta.status == "working" and meta.run["in_progress"] is True
-        assert os.listdir(h.project.artifacts_dir("demo")) == []
-        assert "interrupted" in h("status").stdout
-        assert "interrupted" in h("status", "demo").stdout
-        h("accept", "demo", ok=False)
-    finally:
-        if _alive(child):
-            os.kill(child, signal.SIGKILL)
+def test_definition_of_done(git_repo: Path, ch):
+    repo = git_repo
+
+    # 1. init creates the layout and .gitignore lines; a second init fails.
+    first = hermetic(repo, "init")
+    assert first.returncode == 0, first.stderr
+    assert "Initialised. Review and commit .hermetic/ and .gitignore." in first.stdout
+    for path in ("workspaces/.gitkeep", "runs/.gitkeep", "CLAUDE.md.template"):
+        assert (repo / ".hermetic" / path).is_file()
+    ignored = (repo / ".gitignore").read_text().splitlines()
+    assert ".claude/worktrees/" in ignored and "__marimo__/" in ignored
+    second = hermetic(repo, "init")
+    assert second.returncode != 0 and "already initialised" in second.stderr
+
+    # 2. With a dirty tree, new fails.
+    dirty = hermetic(repo, "new", stdin="# Test question\n")
+    assert dirty.returncode != 0 and "commit or stash" in dirty.stderr
+
+    # 3. Unknown parent fails; new creates Q0001, commits it, renders question and parents.
+    commit_all(repo, "hermetic init")
+    unknown = hermetic(repo, "new", "--parent", "Q0009", stdin="# x\n")
+    assert unknown.returncode != 0 and "Q0009" in unknown.stderr
+    created = hermetic(repo, "new", stdin="# Test question\n")
+    assert created.returncode == 0, created.stderr
+    assert created.stdout.strip() == "Q0001"
+    claude_md = (repo / ".hermetic/workspaces/Q0001/CLAUDE.md").read_text()
+    assert "# Test question" in claude_md and "Parents: none" in claude_md
+    assert sh(repo, "git", "status", "--porcelain") == ""
+    assert "hermetic: new workspace Q0001" in sh(repo, "git", "log", "-1", "--format=%s")
+
+    # 4. Parents render, comma-separated.
+    assert hermetic(repo, "new", "--parent", "Q0001", stdin="# Second\n").stdout.strip() == "Q0002"
+    assert "Parents: Q0001\n" in (repo / ".hermetic/workspaces/Q0002/CLAUDE.md").read_text()
+    third = hermetic(repo, "new", "--parent", "Q0001", "--parent", "Q0002", stdin="# Third\n")
+    assert third.stdout.strip() == "Q0003"
+    assert "Parents: Q0001, Q0002\n" in (repo / ".hermetic/workspaces/Q0003/CLAUDE.md").read_text()
+
+    # 5. Replace Q0001's notebook with the test notebook; commit.
+    notebook = repo / ".hermetic/workspaces/Q0001/notebook.py"
+    notebook.write_text(test_notebook("Q0001", TEST_CELLS))
+    commit_all(repo, "test notebook")
+    question_commit = sh(repo, "git", "rev-parse", "HEAD").strip()
+    (repo / "README.md").write_text("later commit, not touching the workspace\n")
+    commit_all(repo, "unrelated")
+    commit = sh(repo, "git", "rev-parse", "HEAD").strip()
+
+    # 6. run succeeds and records everything.
+    result = hermetic(repo, "run", "Q0001")
+    assert result.returncode == 0, result.stdout + result.stderr
+    folder = run_folder(repo, result)
+    assert f"Commit: {commit}" in result.stdout and "Status: success" in result.stdout
+    for name in ("report.html", "export.log", "artifacts/summary.csv", "artifacts/plot.png"):
+        assert (folder / name).is_file(), name
+    record = json.loads((folder / "run.json").read_text())
+    run_id = folder.name
+    database = f"run_q0001_{run_id}"
+    assert record["ref"] == f"Q0001/{run_id}" and record["status"] == "success"
+    assert record["commit"] == commit and record["question_commit"] == question_commit
+    assert record["forced"] is False and record["dirty_paths"] == []
+    assert record["clickhouse"]["database"] == database
+    assert "password" not in record["clickhouse"]
+    assert "src.x" in record["tables_read"]
+    assert not any(t.startswith(database) for t in record["tables_read"])
+    assert {"name": f"{database}.t", "rows": 500} in record["tables_created"]
+    assert record["queries"]
+    assert any("FROM src.x" in q["query"] for q in record["queries"])
+    assert all(q["type"] != "QueryStart" for q in record["queries"])
+    assert all(
+        q["event_time"].endswith("Z") and len(q["event_time"]) == 20 for q in record["queries"]
+    )
+    assert set(record["files"]) == {"report.html", "artifacts/summary.csv", "artifacts/plot.png"}
+    for name, digest in record["files"].items():
+        assert digest == "sha256:" + hashlib.sha256((folder / name).read_bytes()).hexdigest()
+    for path in [folder, *folder.rglob("*")]:
+        assert not path.stat().st_mode & 0o222, path
+    assert ch.command(f"EXISTS DATABASE {database}") == 1
+    assert ch.command(f"SELECT count() FROM {database}.t") == 500
+
+    # 7. Uncommitted change: run fails; with --force it runs and records the dirty path.
+    commit_all(repo, "first run")
+    (repo / "notes.txt").write_text("uncommitted\n")
+    refused = hermetic(repo, "run", "Q0001")
+    assert refused.returncode != 0 and "commit first, or use --force" in refused.stderr
+    forced = hermetic(repo, "run", "Q0001", "--force")
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    forced_record = json.loads((run_folder(repo, forced) / "run.json").read_text())
+    assert forced_record["forced"] is True and forced_record["dirty_paths"] == ["notes.txt"]
+
+    # 8. A failing cell: status failed, run kept on disk, non-zero exit.
+    (repo / "notes.txt").unlink()
+    notebook.write_text(test_notebook("Q0001", TEST_CELLS + FAILING_CELL))
+    commit_all(repo, "failing notebook")
+    failed = hermetic(repo, "run", "Q0001")
+    assert failed.returncode != 0
+    assert "Status: failed" in failed.stdout
+    failed_folder = run_folder(repo, failed)
+    failed_record = json.loads((failed_folder / "run.json").read_text())
+    assert failed_record["status"] == "failed" and failed_record["exit_code"] != 0
+    assert (failed_folder / "export.log").stat().st_size > 0
+    errors = [q for q in failed_record["queries"] if q["exception"]]
+    assert errors and "does_not_exist" in errors[0]["query"]

@@ -1,3 +1,11 @@
-"""Hermetic: traceable research tasks for Claude Code agents."""
+"""hermetic: research workspaces for Claude Code and traceable marimo runs."""
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("hermetic")
+except PackageNotFoundError:  # pragma: no cover - running from a source tree
+    __version__ = "0.0.0"
+
+MARIMO_VERSION = "0.26.1"
+MARIMO = ["uvx", f"marimo@{MARIMO_VERSION}"]

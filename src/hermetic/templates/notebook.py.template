@@ -1,0 +1,69 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "marimo==0.26.1",
+#     "clickhouse-connect",
+#     "pandas",
+# ]
+# ///
+
+import marimo
+
+__generated_with = "0.26.1"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+    # hermetic connection helper — do not remove.
+    # Every query must go through `client` (or mo.sql(..., engine=client)) so it is tagged
+    # with log_comment = "<QUESTION>/<RUN>" and recorded in the run's run.json.
+    # HERMETIC_DB: where unqualified tables are created (scratch while exploring, per-run
+    # database in official runs). HERMETIC_OUT: write every artifact here.
+    import os
+    import pathlib
+    import tempfile
+
+    import clickhouse_connect
+    import marimo as mo
+
+    QUESTION = os.environ.get("HERMETIC_QUESTION", "{{QUESTION_ID}}")
+    RUN = os.environ.get("HERMETIC_RUN", "explore")
+    DB = os.environ.get("HERMETIC_DB", f"scratch_{QUESTION.lower()}")
+    OUT = pathlib.Path(
+        os.environ.get("HERMETIC_OUT", pathlib.Path(tempfile.gettempdir()) / "hermetic" / QUESTION / "explore")
+    )
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    def _connect(database):
+        return clickhouse_connect.get_client(
+            host=os.environ.get("HERMETIC_CLICKHOUSE_HOST", "localhost"),
+            port=int(os.environ.get("HERMETIC_CLICKHOUSE_PORT", "8123")),
+            username=os.environ["HERMETIC_CLICKHOUSE_USER"],
+            password=os.environ.get("HERMETIC_CLICKHOUSE_PASSWORD", ""),
+            database=database,
+            settings={"log_comment": f"{QUESTION}/{RUN}"},
+        )
+
+    # Opened with plain `marimo edit`, the scratch database may not exist yet.
+    _connect(None).command(f"CREATE DATABASE IF NOT EXISTS `{DB}`")
+    client = _connect(DB)
+    return DB, OUT, QUESTION, RUN, client, mo
+
+
+@app.cell
+def _(DB, QUESTION, RUN, mo):
+    mo.md(
+        f"""
+        # {QUESTION}
+
+        Run: `{RUN}` · Database: `{DB}`
+
+        <!-- The agent adds research cells below this one. -->
+        """
+    )
+    return
+
+
+if __name__ == "__main__":
+    app.run()

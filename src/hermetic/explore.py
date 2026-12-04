@@ -1,0 +1,192 @@
+"""`hermetic explore`: a live, headless marimo session for the agent (SPEC 3.4)."""
+
+import asyncio
+import contextlib
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import websockets
+
+from hermetic import MARIMO, clickhouse
+from hermetic.errors import HermeticError
+from hermetic.repo import Repo, workspace_id
+
+URL = re.compile(r"https?://\S+access_token=[\w-]+")
+STARTUP_TIMEOUT_S = 300  # first start builds the sandbox environment
+
+
+def explore_out(ws: str) -> Path:
+    return Path(tempfile.gettempdir()) / "hermetic" / ws / "explore"
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def ws_url(url: str) -> str:
+    """The websocket URL of the marimo session endpoint for a server URL with access_token."""
+    parts = urlsplit(url)
+    token = parse_qs(parts.query)["access_token"][0]
+    session = "s_" + secrets.token_hex(3)
+    return f"ws://{parts.netloc}/ws?session_id={session}&access_token={token}"
+
+
+def ws_attach(url: str, timeout: float = 120) -> None:
+    """Connect once to the marimo server so it creates the notebook session, then disconnect.
+
+    Uses marimo's internal `/ws` endpoint (pinned marimo version). Waits for the `ready`
+    event; the session survives the disconnect.
+    """
+
+    async def attach() -> None:
+        async with websockets.connect(ws_url(url), max_size=None) as conn:
+            async with asyncio.timeout(timeout):
+                async for message in conn:
+                    if isinstance(message, str) and '"event":"ready"' in message.replace(" ", ""):
+                        return
+
+    try:
+        asyncio.run(attach())
+    except TimeoutError as exc:
+        raise HermeticError("marimo did not finish creating the notebook session") from exc
+    except (OSError, websockets.WebSocketException) as exc:
+        raise HermeticError(f"cannot attach to the marimo server: {exc}") from exc
+
+
+def notebook_id(listing: str, notebook: Path, port: int) -> str | None:
+    """Find the notebook in `marimo pair list` JSON output by path and port."""
+    for entry in json.loads(listing).get("notebooks", []):
+        same_path = Path(entry.get("path", "")).resolve() == notebook.resolve()
+        if same_path and urlsplit(entry.get("url", "")).port == port:
+            return entry["id"]
+    return None
+
+
+def _wait_for_url(proc: subprocess.Popen, log: Path) -> str:
+    deadline = time.monotonic() + STARTUP_TIMEOUT_S
+    while time.monotonic() < deadline:
+        match = URL.search(log.read_text(errors="replace"))
+        if match:
+            return match.group(0)
+        if proc.poll() is not None:
+            raise HermeticError(f"marimo exited with code {proc.returncode}: see {log}")
+        time.sleep(0.5)
+    raise HermeticError(f"marimo did not print its URL within {STARTUP_TIMEOUT_S}s: see {log}")
+
+
+def _find_notebook_id(cwd: Path, env: Mapping[str, str], notebook: Path, port: int) -> str:
+    for _ in range(20):
+        listing = subprocess.run(
+            [*MARIMO, "pair", "list"], cwd=cwd, env=env, capture_output=True, text=True
+        )
+        if listing.returncode == 0:
+            found = notebook_id(listing.stdout, notebook, port)
+            if found:
+                return found
+        time.sleep(1)
+    raise HermeticError("the notebook does not appear in `marimo pair list`")
+
+
+def stop(proc: subprocess.Popen) -> None:
+    """Stop marimo and its children (uvx -> marimo -> uv run -> kernel): its process group."""
+
+    def signal_group(sig: int) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, sig)
+
+    signal_group(signal.SIGTERM)
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        signal_group(signal.SIGKILL)
+        proc.wait()
+
+
+def _interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def _stop_on_signals() -> None:
+    """Ctrl-C, `kill` and a closed terminal all stop the server.
+
+    SIGINT is set explicitly because a backgrounded process may have inherited it as ignored.
+    """
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _interrupt)
+
+
+def explore(cwd: Path, ws: str, env: Mapping[str, str], echo: Callable[[str], None]) -> None:
+    ws = workspace_id(ws)
+    repo = Repo.find(cwd)
+    notebook = repo.require_notebook(ws)
+
+    database = f"scratch_{ws.lower()}"
+    client = clickhouse.Connection.from_env(env).client()
+    clickhouse.create_database(client, database, if_not_exists=True)
+
+    out = explore_out(ws)
+    out.mkdir(parents=True, exist_ok=True)
+    run_env = {
+        **env,
+        "HERMETIC_QUESTION": ws,
+        "HERMETIC_RUN": "explore",
+        "HERMETIC_DB": database,
+        "HERMETIC_OUT": str(out),
+    }
+    port = free_port()
+    log = out.parent / "marimo.log"
+    argv = [
+        *MARIMO,
+        "edit",
+        "--sandbox",
+        "--headless",
+        "--port",
+        str(port),
+        repo.relative(notebook),
+    ]
+    _stop_on_signals()
+    with log.open("wb") as handle:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=repo.root,
+                env=run_env,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except FileNotFoundError as exc:
+            raise HermeticError("uvx was not found on PATH: install uv") from exc
+    try:
+        url = _wait_for_url(proc, log)
+        ws_attach(url)
+        nb_id = _find_notebook_id(repo.root, run_env, notebook, port)
+        echo(f"URL:        {url}")
+        echo(f"Notebook:   {nb_id}")
+        echo(f"Database:   {database}")
+        echo(f"Artifacts:  {out}")
+        echo(f"Server log: {log}")
+        echo(f"Send code:  {' '.join(MARIMO)} pair execute --notebook {nb_id} --file -")
+        echo("Running until interrupted (Ctrl-C).")
+        proc.wait()
+        if proc.returncode not in (0, None):
+            raise HermeticError(f"marimo exited with code {proc.returncode}: see {log}")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)  # a second Ctrl-C must not orphan marimo
+        stop(proc)
