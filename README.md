@@ -5,6 +5,8 @@
 **Traceable research with AI agents.**
 Every number an agent reports comes with the commit, the SQL and the hashes that produced it.
 
+**[🌐 hermetic.tools](https://hermetic.tools)** · [Latest release](https://github.com/ubombar/hermetic/releases/latest) · [Quickstart](#quickstart) · [Specification](docs/SPEC.md)
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#status)
