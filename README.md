@@ -1,0 +1,205 @@
+<div align="center">
+
+# hermetic
+
+**Traceable research with AI agents.**
+Every number an agent reports comes with the commit, the SQL and the hashes that produced it.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#status)
+[![Claude Code](https://img.shields.io/badge/agents-Claude%20Code-d97757.svg)](https://claude.com/claude-code)
+[![marimo](https://img.shields.io/badge/notebooks-marimo-1c7ed6.svg)](https://marimo.io)
+[![ClickHouse](https://img.shields.io/badge/data-ClickHouse-faff69.svg)](https://clickhouse.com)
+
+</div>
+
+---
+
+AI agents are good at exploring data. They are bad at leaving a trail. A figure in a chat
+transcript can't be traced to the code, the query or the data it came from, so it can't be
+trusted, cited or reproduced.
+
+**hermetic** fixes that with two small ideas:
+
+1. **Workspaces.** Every research question gets an ID (`Q0001`), its own git worktree, a
+   `CLAUDE.md` brief, a [marimo](https://marimo.io) notebook, and a
+   [Claude Code](https://claude.com/claude-code) session you can follow from your terminal,
+   claude.ai or the Claude apps.
+2. **Runs.** When the agent is done exploring, `hermetic run` executes the *committed*
+   notebook from scratch and freezes the result: the HTML report, every artifact it wrote,
+   and a `run.json` manifest with the commit, every SQL query, the tables read and created,
+   and a SHA-256 for every file. Only numbers from a run may be cited.
+
+Exploration stays fast and messy. Results stay honest.
+
+## Highlights
+
+- 🧪 **One command per question.** `hermetic new` turns a question on stdin into a committed
+  workspace. `hermetic agent` starts a named Claude Code session in its own worktree, with
+  Remote Control on.
+- 🔍 **Provenance from the database itself.** Every query is tagged with
+  `log_comment = "Q0001/<run>"`, and `run.json` is built from ClickHouse's
+  `system.query_log`: nothing relies on the agent reporting honestly.
+- 🧊 **Immutable runs.** A run executes the committed notebook in a clean
+  `--sandbox`
+  environment, writes into a fresh database (`run_q0001_r7f3a2`), and is made read-only.
+  Failed runs are kept, not hidden.
+- 🧹 **Scratch vs. official.** Exploring writes to `scratch_q0001` and a temp folder, so the
+  repository stays clean. Runs refuse to start on uncommitted changes, unless you
+  `--force` it, and then the dirty paths are recorded.
+- 👀 **Watch the agent work.** `hermetic open Q0001` opens the live notebook the agent is
+  editing in your browser.
+- 🪶 **Small and boring on purpose.** Plain git, plain files, about 800 lines of Python.
+  No server, no database of its own, no lock-in: everything hermetic writes is a folder in
+  your repo.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Q["question<br/>(stdin)"] -->|hermetic new| W["workspace Q0001<br/>CLAUDE.md + notebook.py<br/>(committed)"]
+    W -->|hermetic agent| A["Claude Code session<br/>worktree-q0001"]
+    A -->|hermetic explore| E["live marimo notebook<br/>scratch_q0001"]
+    E -->|agent commits| C["committed notebook"]
+    C -->|hermetic run| R["run Q0001/r7f3a2<br/>report.html · artifacts/ · run.json<br/>read-only"]
+    R -->|you review & merge| M["main"]
+```
+
+## Quickstart
+
+**Requirements:** git, [uv](https://docs.astral.sh/uv/), [Claude Code](https://claude.com/claude-code),
+and a ClickHouse server reachable over HTTP. marimo is fetched on demand with `uvx`.
+
+```bash
+uv tool install git+https://github.com/ubombar/hermetic
+```
+
+Tell hermetic where ClickHouse is (put these in your `~/.zshrc` or `~/.bashrc`):
+
+```bash
+export HERMETIC_CLICKHOUSE_HOST=localhost   # default
+export HERMETIC_CLICKHOUSE_PORT=8123        # HTTP port, default
+export HERMETIC_CLICKHOUSE_USER=me
+export HERMETIC_CLICKHOUSE_PASSWORD=...
+```
+
+Then, in any git repository with at least one commit:
+
+```bash
+hermetic init                        # creates .hermetic/ and .gitignore lines
+git add -A && git commit -m "hermetic init"
+
+hermetic new <<'EOF'                 # prints Q0001 and commits the workspace
+# What is the 100th prime number?
+EOF
+
+hermetic agent Q0001                 # Claude Code session "q0001" in .claude/worktrees/q0001
+```
+
+The agent reads its brief, explores in the notebook, commits, runs `hermetic run Q0001`,
+commits the run on its branch and reports back with the run reference. You review it and
+merge:
+
+```bash
+git merge worktree-q0001
+```
+
+## What a run looks like
+
+```text
+.hermetic/runs/Q0001/r7f3a2/        read-only
+├── report.html                    the notebook, rendered by marimo
+├── export.log                     stdout/stderr of the run
+├── artifacts/                     everything the notebook wrote: csv, png, parquet, …
+│   ├── summary.csv
+│   └── plot.png
+└── run.json                       the manifest
+```
+
+```json
+{
+  "ref": "Q0001/r7f3a2",
+  "status": "success",
+  "commit": "a1b2c3d…",
+  "question_commit": "9f8e7d6…",
+  "forced": false,
+  "clickhouse": { "host": "localhost", "port": 8123, "user": "me", "database": "run_q0001_r7f3a2" },
+  "tables_read": ["market.sp500", "macro.fed_funds"],
+  "tables_created": [{ "name": "run_q0001_r7f3a2.yearly", "rows": 72 }],
+  "queries": [
+    { "query": "CREATE OR REPLACE TABLE yearly AS SELECT …", "type": "QueryFinish",
+      "event_time": "2026-12-05T09:12:10Z", "duration_ms": 412, "read_rows": 2392, "exception": null }
+  ],
+  "files": {
+    "report.html": "sha256:…",
+    "artifacts/summary.csv": "sha256:…",
+    "artifacts/plot.png": "sha256:…"
+  }
+}
+```
+
+The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and ignore `.claude/worktrees/` and `__marimo__/`. Never commits. |
+| `hermetic new [--parent ID]… < question` | Create the next workspace from the question on stdin, render its `CLAUDE.md` and notebook, commit. |
+| `hermetic agent ID [--name NAME]` | Start the workspace's Claude Code session in its own worktree, with Remote Control. |
+| `hermetic agent ID --resume` | Continue the same session later. |
+| `hermetic explore ID` | Run a live, headless marimo session on the notebook for the agent (scratch database). |
+| `hermetic open ID [--print]` | Open the notebook the agent is exploring in your browser. |
+| `hermetic run ID [--force]` | The official run: execute the committed notebook, record `run.json`, make the run read-only. |
+
+## The notebook contract
+
+hermetic generates a notebook whose first cell connects to ClickHouse and tags every query.
+The agent follows a few rules, written into its `CLAUDE.md`:
+
+- All queries go through the generated `client` (or `mo.sql(..., engine=client)`), so they
+  show up in `run.json`.
+- Unqualified tables land in `HERMETIC_DB` (scratch while exploring, the run's own database
+  in a run). Source tables are always fully qualified (`market.sp500`).
+- Writes are idempotent (`CREATE OR REPLACE TABLE … AS SELECT`), and artifacts go to
+  `HERMETIC_OUT` under fixed names.
+- Dependencies are declared in the notebook's PEP 723 header, so the sandbox can rebuild them.
+
+Both the brief (`.hermetic/CLAUDE.md.template`) and the conventions are yours to edit.
+
+## Design choices
+
+- **Use existing tools.** Claude Code worktrees and Remote Control, marimo's sandboxed
+  notebooks, ClickHouse's query log, and git. hermetic is the glue, not a platform.
+- **Trust the record, not the agent.** Provenance comes from git and the database, not from
+  what the agent says it did.
+- **Keep the human in charge.** hermetic never merges, never accepts results and never
+  deletes data. You decide which runs count.
+
+## Status
+
+hermetic is **alpha** (v0.4.0) and built for one researcher's daily work: a single machine,
+ClickHouse as the data source, Claude Code as the agent. It is not yet:
+
+- cleaning up `scratch_*` and `run_*` databases,
+- verifying runs after the fact,
+- managing ClickHouse users and permissions for agents,
+- integrating with GitHub pull requests or CI.
+
+Ideas and issues are welcome.
+
+## Documentation
+
+- [`docs/SPEC.md`](docs/SPEC.md): the specification, the source of truth for behaviour.
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): decisions made while implementing it.
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): tests, the end-to-end suite and manual checks.
+
+## Citing
+
+If hermetic helps your research, please cite it; GitHub's "Cite this repository" button uses
+[`CITATION.cff`](CITATION.cff).
+
+## License
+
+[MIT](LICENSE) © 2026 Ufuk Bombar

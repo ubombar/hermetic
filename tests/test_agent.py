@@ -1,4 +1,4 @@
-"""SPEC 3.3: command lines only; the real session is checked by hand (README)."""
+"""SPEC 3.3: command lines only; the real session is checked by hand (docs/DEVELOPMENT.md)."""
 
 from pathlib import Path
 
@@ -92,3 +92,16 @@ def test_agent_requires_clickhouse_settings(initialised: Path):
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
     with pytest.raises(HermeticError, match="HERMETIC_CLICKHOUSE_PORT"):
         plan(initialised, "Q0001", True, {**CH, "HERMETIC_CLICKHOUSE_PORT": "http"})
+
+
+def test_agent_name_sets_only_the_session_name(initialised: Path):
+    """SPEC 3.3 --name: -n changes, the worktree (-w) stays the lowercase ID."""
+    new(initialised, [], "q")
+    launch = plan(initialised, "Q0001", False, CH, name="  100th prime  ")
+    assert launch.argv[:6] == ["claude", "-w", "q0001", "-n", "100th prime", "--rc"]
+    for bad in ("", "-x", "two\nlines"):
+        with pytest.raises(HermeticError, match="invalid session name"):
+            plan(initialised, "Q0001", False, CH, name=bad)
+    (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
+    with pytest.raises(HermeticError, match="--name only applies to a new session"):
+        plan(initialised, "Q0001", True, CH, name="x")

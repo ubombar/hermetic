@@ -1,6 +1,6 @@
 """End-to-end Definition of Done (SPEC §9, items 1-8): real git, uv, marimo and ClickHouse.
 
-Skipped unless HERMETIC_CLICKHOUSE_USER is set; see docs/README.md for a docker command.
+Skipped unless HERMETIC_CLICKHOUSE_USER is set; see docs/DEVELOPMENT.md for a docker command.
 """
 
 import hashlib
@@ -20,7 +20,7 @@ pytestmark = [
     pytest.mark.e2e,
     pytest.mark.skipif(
         not os.environ.get("HERMETIC_CLICKHOUSE_USER"),
-        reason="needs ClickHouse: set HERMETIC_CLICKHOUSE_* (see docs/README.md)",
+        reason="needs ClickHouse: set HERMETIC_CLICKHOUSE_* (see docs/DEVELOPMENT.md)",
     ),
 ]
 

@@ -1,4 +1,4 @@
-"""SPEC 3.4 helpers; the live server is checked by hand (README)."""
+"""SPEC 3.4 helpers; the live server is checked by hand (docs/DEVELOPMENT.md)."""
 
 import json
 from pathlib import Path

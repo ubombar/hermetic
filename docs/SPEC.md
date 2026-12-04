@@ -118,7 +118,7 @@ Steps:
 7. `git add` the workspace folder and commit with message `hermetic: new workspace <ID>`.
 8. Print the ID.
 
-### 3.3 `hermetic agent <ID> [--resume]`
+### 3.3 `hermetic agent <ID> [--resume] [--name <name>]`
 
 Starts or resumes the Claude Code research session for a workspace. Runs in the foreground
 until the session ends (the user typically runs it inside `tmux`).
@@ -141,6 +141,10 @@ With `--resume`:
 ```bash
 claude --continue --rc
 ```
+
+`--name <name>` (added 2026-12-04 at the researcher's request) replaces the session name
+(`-n <name>`) of a new session; the worktree is still `-w <id>`. It is an error with
+`--resume`, which keeps the session's name.
 
 Notes (verified, see §7):
 - The `--` is required: `--rc` takes an optional name and would otherwise swallow the message.
@@ -385,7 +389,7 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
 8. A notebook with a failing cell produces a run with `status: "failed"`, kept on disk, and a
    non-zero exit code.
 9. `hermetic agent` and `hermetic explore` are tested manually (they need Claude Code and a
-   browser-less marimo attach); document the manual check in the README.
+   browser-less marimo attach); document the manual check in the README (`docs/DEVELOPMENT.md`).
 
 ---
 

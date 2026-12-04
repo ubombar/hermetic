@@ -1,51 +1,20 @@
-# hermetic
+# Developing hermetic
 
-hermetic gives each piece of research work an ID, a folder with a `CLAUDE.md` and a marimo
-notebook, and a Claude Code session in its own git worktree; and it turns a committed notebook
-into an immutable, traceable run (HTML report, artifacts, and a `run.json` manifest of the
-commit, SQL, ClickHouse tables and file hashes).
+The specification is [`SPEC.md`](SPEC.md); decisions made while implementing it are in
+[`DECISIONS.md`](DECISIONS.md). Rules for coding agents working on this repository are in
+[`../CLAUDE.md`](../CLAUDE.md).
 
-The specification is [`docs/SPEC.md`](SPEC.md). Decisions made while implementing it are in
-[`docs/DECISIONS.md`](DECISIONS.md).
+## Layout
 
-## Install
+| Path | What |
+|---|---|
+| `src/hermetic/cli.py` | click entry point; the only module that prints |
+| `src/hermetic/{init,new,agent,explore,open,run}.py` | one module per command |
+| `src/hermetic/{git,clickhouse,repo,templates,errors}.py` | git CLI, ClickHouse calls, `.hermetic/` layout and IDs, template rendering, errors |
+| `src/hermetic/templates/` | default `CLAUDE.md.template` and `notebook.py.template` (package data) |
+| `tests/` | unit tests per module, `test_e2e.py` for SPEC §9 |
 
-```bash
-uv tool install /path/to/hermetic      # or: uv tool install git+<repo url>
-```
-
-hermetic needs `git`, `uv` (marimo is run as `uvx marimo@0.26.1`), Claude Code (`claude`) for
-`hermetic agent`, and a ClickHouse server reachable over HTTP:
-
-```bash
-export HERMETIC_CLICKHOUSE_HOST=localhost      # default
-export HERMETIC_CLICKHOUSE_PORT=8123           # default (HTTP port)
-export HERMETIC_CLICKHOUSE_USER=...            # required
-export HERMETIC_CLICKHOUSE_PASSWORD=...        # may be empty
-```
-
-## Use
-
-```bash
-cd my-research-repo
-hermetic init                    # then review and commit .hermetic/ and .gitignore
-hermetic new <<EOF
-# How often do paths change per pair?
-EOF                              # prints Q0001 and commits the workspace
-hermetic agent Q0001             # Claude Code in .claude/worktrees/q0001 (run it in tmux)
-hermetic agent Q0001 --resume    # continue the same session later
-```
-
-To watch the agent's notebook live, run `hermetic open Q0001` from the repo (main checkout or
-worktree) while the agent's `hermetic explore` is running: it opens the notebook in your
-browser (`--print` only prints the URL).
-
-Inside its session the agent runs `hermetic explore Q0001` in the background, works in the
-notebook through `uvx marimo@0.26.1 pair execute`, commits, and finishes with
-`hermetic run Q0001`. Runs land in `.hermetic/runs/Q0001/<run>/`, read-only. hermetic never
-commits runs; commit them (on the worktree branch, then merge) like any other file.
-
-## Development
+## Tests
 
 ```bash
 uv sync
@@ -83,7 +52,7 @@ echo "# Count the rows of system.numbers up to 1000" | hermetic new        # Q00
 1. `hermetic explore Q0001` prints `URL`, `Notebook` (`nb-…`), `Database: scratch_q0001`, the
    artifacts folder and the `pair execute` command, then keeps running.
 2. In another terminal: `uvx marimo@0.26.1 pair list` shows the notebook with that ID.
-3. `echo 'print(client.command("SELECT currentDatabase()"))' | uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`
+3. If your marimo config has `auto_instantiate = false`, run the cells first (code mode `ctx.run_cell`). Then `echo 'print(client.command("SELECT currentDatabase()"))' | uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`
    prints `scratch_q0001`.
 4. `git status --porcelain` is empty (nothing written into the repo).
 5. `hermetic open Q0001` opens the same URL in the browser.

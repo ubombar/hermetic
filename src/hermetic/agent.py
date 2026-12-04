@@ -18,9 +18,23 @@ class Launch:
     env: dict[str, str]
 
 
-def plan(cwd: Path, ws: str, resume: bool, env: Mapping[str, str]) -> Launch:
+def session_name(name: str) -> str:
+    name = name.strip()
+    if not name or name.startswith("-") or any(c in name for c in "\n\r\0"):
+        raise HermeticError(
+            f"invalid session name {name!r}: use one line of text that does not start with -"
+        )
+    return name
+
+
+def plan(
+    cwd: Path, ws: str, resume: bool, env: Mapping[str, str], name: str | None = None
+) -> Launch:
     """What `hermetic agent` will exec, without executing it."""
     ws = workspace_id(ws)
+    if name is not None and resume:
+        raise HermeticError("--name only applies to a new session: a resumed one keeps its name")
+    name = session_name(name) if name is not None else ws.lower()
     repo = Repo.find(cwd)
     if repo.in_claude_worktree:
         raise HermeticError("inside a .claude/worktrees/ checkout: run `hermetic agent` from main")
@@ -39,13 +53,11 @@ def plan(cwd: Path, ws: str, resume: bool, env: Mapping[str, str]) -> Launch:
     if worktree.exists():
         raise HermeticError(f"worktree for {ws} already exists, use --resume")
     message = f"Read .hermetic/workspaces/{ws}/CLAUDE.md first, then begin."
-    return Launch(
-        repo.root, ["claude", "-w", ws.lower(), "-n", ws.lower(), "--rc", "--", message], env
-    )
+    return Launch(repo.root, ["claude", "-w", ws.lower(), "-n", name, "--rc", "--", message], env)
 
 
-def agent(cwd: Path, ws: str, resume: bool) -> None:
-    launch = plan(cwd, ws, resume, os.environ)
+def agent(cwd: Path, ws: str, resume: bool, name: str | None = None) -> None:
+    launch = plan(cwd, ws, resume, os.environ, name)
     os.chdir(launch.cwd)
     try:
         os.execvpe(launch.argv[0], launch.argv, launch.env)

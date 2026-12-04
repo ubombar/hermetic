@@ -46,11 +46,12 @@ def new(parents: tuple[str, ...]) -> None:
 @main.command()
 @click.argument("ws", metavar="ID")
 @click.option("--resume", is_flag=True, help="Continue the existing session.")
-def agent(ws: str, resume: bool) -> None:
+@click.option("--name", help="Session name for a new session (default: the lowercase ID).")
+def agent(ws: str, resume: bool, name: str | None) -> None:
     """Start (or --resume) the Claude Code session for a workspace."""
     from hermetic.agent import agent as do_agent
 
-    do_agent(Path.cwd(), ws, resume)
+    do_agent(Path.cwd(), ws, resume, name)
 
 
 @main.command()

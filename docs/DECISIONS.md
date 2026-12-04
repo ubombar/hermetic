@@ -4,7 +4,7 @@ Points `docs/SPEC.md` leaves open, decided while implementing v0. Newest last.
 
 | Date | Item | Decision |
 |---|---|---|
-| 2026-12-04 | Old design | The local-agent design (tasks, `main.py`, accept/reject, sharing) is retired: code on branch `archive/local-agent`, docs in `docs/archive/local-agent/`. |
+| 2026-12-04 | Old design | The local-agent design (tasks, `main.py`, accept/reject, sharing) is retired: it remains in git history before v0.4.0 (and on the local branch `archive/local-agent`). |
 | 2026-12-04 | Templates | The default `CLAUDE.md.template` and `notebook.py` live only in `src/hermetic/templates/` (package data); SPEC §6 points there instead of repeating them. |
 | 2026-12-04 | Notebook helper, plain `marimo edit` | The helper cell runs `CREATE DATABASE IF NOT EXISTS <HERMETIC_DB>` before connecting with that database, so opening the notebook without hermetic (SPEC §6.2) works even when `scratch_<id>` was never created. The statement is tagged like any other query. |
 | 2026-12-04 | `tables_read` | Excludes the run database and the `system` database. clickhouse-connect's own connection queries (`SELECT currentDatabase()`, `SHOW DATABASES`) read `system.one`/`system.databases` with the run's `log_comment`; they stay in `queries`. |
