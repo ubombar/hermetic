@@ -5,7 +5,7 @@ hermetic gives each research question a workspace (`CLAUDE.md` + marimo notebook
 - **Docs:** `docs/SPEC.md` is the source of truth; do not change it without the researcher. Record every decision the spec leaves open in `docs/DECISIONS.md` (date, item, decision). `docs/README.md` covers install, use, tests and the manual checks.
 - `docs/archive/` and the `archive/*` branches are retired designs: do not reuse.
 - **Commands:** `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run ruff format`. End-to-end tests need ClickHouse (see README) and are skipped without `HERMETIC_CLICKHOUSE_USER`.
-- **Modules** (`src/hermetic/`): one per command (`init`, `new`, `agent`, `explore`, `run`), plus `git` (git CLI via subprocess), `clickhouse`, `templates`, `repo` (layout under `.hermetic/` and IDs), `errors`, and `cli` (click; the only module that prints, except `explore`'s `echo` callback). Templates are package data in `src/hermetic/templates/`.
+- **Modules** (`src/hermetic/`): one per command (`init`, `new`, `agent`, `explore`, `run`, `open`), plus `git` (git CLI via subprocess), `clickhouse`, `templates`, `repo` (layout under `.hermetic/` and IDs), `errors`, and `cli` (click; the only module that prints, except `explore`'s `echo` callback). Templates are package data in `src/hermetic/templates/`.
 - Dependencies: `click`, `clickhouse-connect`, `websockets`. marimo is never a dependency: always `uvx marimo@0.26.1` via `hermetic.MARIMO`.
 - Errors are `HermeticError(message)`, one line saying what to do.
 - Do not change the `claude` command lines in `agent.py` (SPEC §7, verified behaviour).

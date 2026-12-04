@@ -62,3 +62,8 @@ def exists_in_head(cwd: Path, path: str) -> bool:
 def commit_paths(cwd: Path, path: str, message: str) -> None:
     git(cwd, "add", "--", path)
     git(cwd, "commit", "--quiet", "-m", message, "--", path)
+
+
+def common_dir(cwd: Path) -> Path:
+    """The shared .git directory: the same for the main checkout and all its worktrees."""
+    return Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())

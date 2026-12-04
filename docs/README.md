@@ -36,6 +36,10 @@ hermetic agent Q0001             # Claude Code in .claude/worktrees/q0001 (run i
 hermetic agent Q0001 --resume    # continue the same session later
 ```
 
+To watch the agent's notebook live, run `hermetic open Q0001` from the repo (main checkout or
+worktree) while the agent's `hermetic explore` is running: it opens the notebook in your
+browser (`--print` only prints the URL).
+
 Inside its session the agent runs `hermetic explore Q0001` in the background, works in the
 notebook through `uvx marimo@0.26.1 pair execute`, commits, and finishes with
 `hermetic run Q0001`. Runs land in `.hermetic/runs/Q0001/<run>/`, read-only. hermetic never
@@ -82,9 +86,14 @@ echo "# Count the rows of system.numbers up to 1000" | hermetic new        # Q00
 3. `echo 'print(client.command("SELECT currentDatabase()"))' | uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`
    prints `scratch_q0001`.
 4. `git status --porcelain` is empty (nothing written into the repo).
-5. Ctrl-C in the first terminal stops the server: `pair list` no longer shows it.
+5. `hermetic open Q0001` opens the same URL in the browser.
+6. Ctrl-C in the first terminal stops the server: `pair list` no longer shows it, and
+   `hermetic open Q0001` says no explore server is running.
 
 `hermetic agent`:
+
+Start it from a real terminal: the first time in a repo, Claude Code asks you to trust the
+folder, and it refuses to start without a terminal to ask in.
 
 1. `hermetic agent Q0001` (from the repo root) opens Claude Code; its first turn is
    "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin."

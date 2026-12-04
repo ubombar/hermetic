@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import websockets
 
-from hermetic import MARIMO, clickhouse
+from hermetic import MARIMO, clickhouse, git
 from hermetic.errors import HermeticError
 from hermetic.repo import Repo, workspace_id
 
@@ -27,6 +27,33 @@ STARTUP_TIMEOUT_S = 300  # first start builds the sandbox environment
 
 def explore_out(ws: str) -> Path:
     return Path(tempfile.gettempdir()) / "hermetic" / ws / "explore"
+
+
+def server_file(ws: str) -> Path:
+    """Where a running `hermetic explore` records its server, for `hermetic open`."""
+    return explore_out(ws).parent / "server.json"
+
+
+def write_server(ws: str, record: dict) -> None:
+    path = server_file(ws)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    tmp.chmod(0o600)  # holds the access token
+    tmp.replace(path)
+
+
+def read_server(ws: str) -> dict | None:
+    try:
+        return json.loads(server_file(ws).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def remove_server(ws: str, pid: int) -> None:
+    """Remove the record, unless another explore has replaced it since."""
+    record = read_server(ws)
+    if record is not None and record.get("pid") == pid:
+        server_file(ws).unlink(missing_ok=True)
 
 
 def free_port() -> int:
@@ -174,6 +201,16 @@ def explore(cwd: Path, ws: str, env: Mapping[str, str], echo: Callable[[str], No
         url = _wait_for_url(proc, log)
         ws_attach(url)
         nb_id = _find_notebook_id(repo.root, run_env, notebook, port)
+        write_server(
+            ws,
+            {
+                "url": url,
+                "notebook_id": nb_id,
+                "pid": os.getpid(),
+                "notebook": str(notebook),
+                "git_common_dir": str(git.common_dir(repo.root)),
+            },
+        )
         echo(f"URL:        {url}")
         echo(f"Notebook:   {nb_id}")
         echo(f"Database:   {database}")
@@ -189,4 +226,5 @@ def explore(cwd: Path, ws: str, env: Mapping[str, str], echo: Callable[[str], No
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # a second Ctrl-C must not orphan marimo
+        remove_server(ws, os.getpid())
         stop(proc)

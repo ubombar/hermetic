@@ -62,6 +62,22 @@ def explore(ws: str) -> None:
     do_explore(Path.cwd(), ws, os.environ, lambda line: click.echo(line))
 
 
+@main.command("open")
+@click.argument("ws", metavar="ID")
+@click.option("--print", "print_only", is_flag=True, help="Print the URL, do not open a browser.")
+def open_(ws: str, print_only: bool) -> None:
+    """Open the notebook the agent is exploring in your browser."""
+    import webbrowser
+
+    from hermetic.open import find
+
+    record = find(Path.cwd(), ws)
+    click.echo(f"URL:      {record['url']}")
+    click.echo(f"Notebook: {record['notebook']}")
+    if not print_only:
+        webbrowser.open(record["url"])
+
+
 @main.command()
 @click.argument("ws", metavar="ID")
 @click.option("--force", is_flag=True, help="Run even with uncommitted changes (recorded).")

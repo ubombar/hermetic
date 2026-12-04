@@ -207,6 +207,19 @@ uvx marimo@0.26.1 export html --sandbox .hermetic/workspaces/<ID>/notebook.py \
 11. Print the run reference, the commit, and the status. Exit non-zero if the run failed.
     Failed runs are kept, not deleted.
 
+### 3.6 `hermetic open <ID> [--print]`
+
+Added 2026-12-04 at the researcher's request: lets the human open the notebook the agent is
+exploring, from the main checkout or any worktree of the same repository.
+
+1. While `hermetic explore <ID>` runs, it records `url` (with `access_token`), `notebook_id`,
+   its `pid`, the notebook path and the repository's git common dir in
+   `<system temp dir>/hermetic/<ID>/server.json` (mode 0600), and removes the file on exit.
+2. `hermetic open <ID>` fails if there is no record or its process is gone ("no explore
+   server is running for <ID>"), or if the record belongs to another repository.
+3. Otherwise it prints the URL and the notebook path and opens the URL in the default
+   browser; `--print` only prints.
+
 ---
 
 ## 4. Notebook contract
