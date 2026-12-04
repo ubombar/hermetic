@@ -147,7 +147,7 @@ Session name (`-n`, changed 2026-12-05 at the researcher's request; the worktree
 - `--name <name>` gives `<ID> · <name>` (or `<name>` as given if it already starts with the ID);
 - otherwise, best effort, the question's heading: if the first line under `## Question` in the
   workspace `CLAUDE.md` is a `#` heading, `<ID> · <heading>`, shortened to 60 characters;
-- otherwise `<ID> New Session`.
+- otherwise `<ID> · New Session`.
 
 `--name` is an error with `--resume`, which keeps the session's name.
 

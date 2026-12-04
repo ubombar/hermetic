@@ -47,12 +47,12 @@ def question_title(claude_md: str) -> str | None:
 
 
 def session_name(ws: str, name: str | None, claude_md: str) -> str:
-    """Always starts with the ID: `Q0001 · <--name or question title>`, else `Q0001 New Session`."""
+    """`Q0001 · <--name or question title>`, else `Q0001 · New Session`."""
     if name is not None:
         name = _check(name)
         return name if name.upper().startswith(ws) else f"{ws} · {name}"
     title = question_title(claude_md)
-    return f"{ws} · {title}" if title else f"{ws} New Session"
+    return f"{ws} · {title}" if title else f"{ws} · New Session"
 
 
 def plan(
