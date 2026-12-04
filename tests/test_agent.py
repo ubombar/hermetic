@@ -16,7 +16,7 @@ def test_agent_new_session_command(initialised: Path):
     launch = plan(initialised / ".hermetic", "q0001", False, {"PATH": "/bin", **CH})
     assert launch.cwd == initialised
     assert launch.argv == [
-        "claude", "-w", "q0001", "-n", "q0001", "--rc", "--",
+        "claude", "-w", "q0001", "-n", "Q0001 New Session", "--rc", "--",
         "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.",
     ]  # fmt: skip
     assert launch.env == {"PATH": "/bin", **CH, "HERMETIC_QUESTION": "Q0001"}
@@ -73,7 +73,8 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
     assert started.returncode == 0, started.stderr
     assert f"cwd={initialised}\n" in started.stdout and "q=Q0001\n" in started.stdout
     assert started.stdout.endswith(
-        "-w|q0001|-n|q0001|--rc|--|Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.|"
+        "-w|q0001|-n|Q0001 New Session|--rc|--|"
+        "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.|"
     )
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
     resumed = agent_cli("Q0001", "--resume")
@@ -98,10 +99,37 @@ def test_agent_name_sets_only_the_session_name(initialised: Path):
     """SPEC 3.3 --name: -n changes, the worktree (-w) stays the lowercase ID."""
     new(initialised, [], "q")
     launch = plan(initialised, "Q0001", False, CH, name="  100th prime  ")
-    assert launch.argv[:6] == ["claude", "-w", "q0001", "-n", "100th prime", "--rc"]
+    assert launch.argv[:6] == ["claude", "-w", "q0001", "-n", "Q0001 · 100th prime", "--rc"]
+    launch = plan(initialised, "Q0001", False, CH, name="q0001 primes")
+    assert launch.argv[4] == "q0001 primes"
     for bad in ("", "-x", "two\nlines"):
         with pytest.raises(HermeticError, match="invalid session name"):
             plan(initialised, "Q0001", False, CH, name=bad)
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
     with pytest.raises(HermeticError, match="--name only applies to a new session"):
         plan(initialised, "Q0001", True, CH, name="x")
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("# What is the 100th prime number?\n", "Q0001 · What is the 100th prime number?"),
+        ("\n\n## Prices vs. rates\nbody\n", "Q0001 · Prices vs. rates"),
+        ("A question without a heading\n", "Q0001 New Session"),
+        ("", "Q0001 New Session"),
+        ("# " + "x" * 80, "Q0001 · " + "x" * 59 + "…"),
+    ],
+)
+def test_default_session_name_from_question(initialised: Path, question: str, expected: str):
+    """SPEC 3.3: the default name starts with the ID, then the question's heading if any."""
+    new(initialised, [], question)
+    assert plan(initialised, "Q0001", False, CH).argv[4] == expected
+
+
+def test_default_session_name_with_edited_template(initialised: Path):
+    from conftest import sh
+
+    (initialised / ".hermetic/CLAUDE.md.template").write_text("{{QUESTION}}\n")
+    sh(initialised, "git", "commit", "-qam", "custom template")
+    new(initialised, [], "# Title\n")
+    assert plan(initialised, "Q0001", False, CH).argv[4] == "Q0001 New Session"

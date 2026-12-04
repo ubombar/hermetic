@@ -94,7 +94,7 @@ hermetic new <<'EOF'                 # prints Q0001 and commits the workspace
 # What is the 100th prime number?
 EOF
 
-hermetic agent Q0001                 # Claude Code session "q0001" in .claude/worktrees/q0001
+hermetic agent Q0001                 # session "Q0001 · What is the 100th prime number?"
 ```
 
 The agent reads its brief, explores in the notebook, commits, runs `hermetic run Q0001`,

@@ -131,7 +131,7 @@ Without `--resume`:
    --resume".
 3. With `HERMETIC_QUESTION=<ID>` added to the environment, exec:
 ```bash
-claude -w <id> -n <id> --rc -- "Read .hermetic/workspaces/<ID>/CLAUDE.md first, then begin."
+claude -w <id> -n <session name> --rc -- "Read .hermetic/workspaces/<ID>/CLAUDE.md first, then begin."
 ```
 
 With `--resume`:
@@ -142,9 +142,14 @@ With `--resume`:
 claude --continue --rc
 ```
 
-`--name <name>` (added 2026-12-04 at the researcher's request) replaces the session name
-(`-n <name>`) of a new session; the worktree is still `-w <id>`. It is an error with
-`--resume`, which keeps the session's name.
+Session name (`-n`, changed 2026-12-05 at the researcher's request; the worktree is still
+`-w <id>`). It always starts with the ID:
+- `--name <name>` gives `<ID> · <name>` (or `<name>` as given if it already starts with the ID);
+- otherwise, best effort, the question's heading: if the first line under `## Question` in the
+  workspace `CLAUDE.md` is a `#` heading, `<ID> · <heading>`, shortened to 60 characters;
+- otherwise `<ID> New Session`.
+
+`--name` is an error with `--resume`, which keeps the session's name.
 
 Notes (verified, see §7):
 - The `--` is required: `--rc` takes an optional name and would otherwise swallow the message.
