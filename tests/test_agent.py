@@ -8,30 +8,32 @@ from hermetic.agent import plan
 from hermetic.errors import HermeticError
 from hermetic.new import new
 
+CH = {"HERMETIC_CLICKHOUSE_USER": "u"}
+
 
 def test_agent_new_session_command(initialised: Path):
     new(initialised, [], "q")
-    launch = plan(initialised / ".hermetic", "q0001", False, {"PATH": "/bin"})
+    launch = plan(initialised / ".hermetic", "q0001", False, {"PATH": "/bin", **CH})
     assert launch.cwd == initialised
     assert launch.argv == [
         "claude", "-w", "q0001", "-n", "q0001", "--rc", "--",
         "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.",
     ]  # fmt: skip
-    assert launch.env == {"PATH": "/bin", "HERMETIC_QUESTION": "Q0001"}
+    assert launch.env == {"PATH": "/bin", **CH, "HERMETIC_QUESTION": "Q0001"}
 
 
 def test_agent_requires_committed_workspace(initialised: Path):
     (initialised / ".hermetic/workspaces/Q0001").mkdir()
     with pytest.raises(HermeticError, match="not in the current commit"):
-        plan(initialised, "Q0001", False, {})
+        plan(initialised, "Q0001", False, CH)
 
 
 def test_agent_existing_worktree_needs_resume(initialised: Path):
     new(initialised, [], "q")
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
     with pytest.raises(HermeticError, match="already exists, use --resume"):
-        plan(initialised, "Q0001", False, {})
-    launch = plan(initialised, "Q0001", True, {})
+        plan(initialised, "Q0001", False, CH)
+    launch = plan(initialised, "Q0001", True, CH)
     assert launch.cwd == initialised / ".claude/worktrees/q0001"
     assert launch.argv == ["claude", "--continue", "--rc"]
     assert launch.env["HERMETIC_QUESTION"] == "Q0001"
@@ -39,7 +41,7 @@ def test_agent_existing_worktree_needs_resume(initialised: Path):
 
 def test_agent_resume_without_worktree_fails(initialised: Path):
     with pytest.raises(HermeticError, match="no worktree for Q0002, run without --resume"):
-        plan(initialised, "Q0002", True, {})
+        plan(initialised, "Q0002", True, CH)
 
 
 def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
@@ -56,7 +58,7 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
         '#!/bin/sh\necho "cwd=$(pwd -P)"\necho "q=$HERMETIC_QUESTION"\nprintf "%s|" "$@"\n'
     )
     stub.chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    env = {**os.environ, **CH, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
 
     def agent_cli(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -80,3 +82,13 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
     refused = agent_cli("Q0001")
     assert refused.returncode == 1
     assert refused.stderr == "error: worktree for Q0001 already exists, use --resume\n"
+
+
+def test_agent_requires_clickhouse_settings(initialised: Path):
+    """Missing HERMETIC_CLICKHOUSE_* fails before Claude starts, for new and --resume."""
+    new(initialised, [], "q")
+    with pytest.raises(HermeticError, match="HERMETIC_CLICKHOUSE_USER is not set"):
+        plan(initialised, "Q0001", False, {})
+    (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
+    with pytest.raises(HermeticError, match="HERMETIC_CLICKHOUSE_PORT"):
+        plan(initialised, "Q0001", True, {**CH, "HERMETIC_CLICKHOUSE_PORT": "http"})

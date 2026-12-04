@@ -23,7 +23,10 @@ class Connection:
     def from_env(cls, env: Mapping[str, str]) -> "Connection":
         user = env.get("HERMETIC_CLICKHOUSE_USER")
         if not user:
-            raise HermeticError("HERMETIC_CLICKHOUSE_USER is not set: export it in your shell")
+            raise HermeticError(
+                "HERMETIC_CLICKHOUSE_USER is not set: export the HERMETIC_CLICKHOUSE_* variables "
+                "in your shell"
+            )
         port = env.get("HERMETIC_CLICKHOUSE_PORT", "8123")
         if not port.isdigit():
             raise HermeticError(f"HERMETIC_CLICKHOUSE_PORT={port!r} is not a port number")

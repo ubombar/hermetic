@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hermetic import git
+from hermetic.clickhouse import Connection
 from hermetic.errors import HermeticError
 from hermetic.repo import Repo, workspace_id
 
@@ -23,6 +24,7 @@ def plan(cwd: Path, ws: str, resume: bool, env: Mapping[str, str]) -> Launch:
     repo = Repo.find(cwd)
     if repo.in_claude_worktree:
         raise HermeticError("inside a .claude/worktrees/ checkout: run `hermetic agent` from main")
+    Connection.from_env(env)  # fail now, not when the agent first calls `hermetic explore`
     worktree = repo.worktree(ws)
     env = {**env, "HERMETIC_QUESTION": ws}
     if resume:
