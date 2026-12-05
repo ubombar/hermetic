@@ -26,8 +26,8 @@ Those are conventions of the user and live outside `.hermetic/`. hermetic never 
 
 1. `hermetic new` creates a workspace from a question title and its content (stdin).
 2. `hermetic agent` prepares the workspace's worktree and starts a Claude Code session in it.
-3. The agent calls `hermetic explore` and works live in the marimo notebook (scratch
-   database, nothing official).
+3. The agent calls `hermetic nb start` and works live in the marimo notebook through
+   `hermetic nb …` (scratch database, nothing official).
 4. When done, the agent commits, calls `hermetic run`, commits the run, and calls
    `hermetic finish` to hand the work over. Only runs produce results that may be cited.
 5. The human reviews the run and merges the branch, or resumes the agent with more to do
@@ -41,14 +41,15 @@ hermetic is used inside an existing git repository (the "research repo").
 
 ```
 <repo>/
-├── .gitignore                       # hermetic init adds:  .claude/worktrees/  and  __marimo__/
+├── .gitignore                       # hermetic init adds:  .claude/worktrees/, __marimo__/, notebook locks
 ├── .hermetic.yml                    # TRACKED: the hermetic version the repo was set up with
 ├── .hermetic/                       # TRACKED in git
 │   ├── CLAUDE.md.template           # created by `hermetic init`, user may edit it
 │   ├── workspaces/
 │   │   └── Q0001/
 │   │       ├── CLAUDE.md            # rendered from the template, title + stdin
-│   │       └── notebook.py          # marimo notebook (generated with the connection helper)
+│   │       ├── notebook.py          # marimo notebook (generated with the connection helper)
+│   │       └── notebook.lock        # IGNORED: only while its kernel runs (§3.4)
 │   └── runs/
 │       └── Q0001/
 │           └── r7f3a2/               # one folder per run, read-only once written
@@ -101,7 +102,8 @@ Initialises the research repo.
    ("already initialised").
 3. Create `.hermetic/`, `.hermetic/workspaces/`, `.hermetic/runs/` (with `.gitkeep` files).
 4. Write the default `.hermetic/CLAUDE.md.template` (§6.1) and `.hermetic.yml` (§2).
-5. Append `.claude/worktrees/` and `__marimo__/` to `.gitignore` if not already present.
+5. Append `.claude/worktrees/`, `__marimo__/` and `.hermetic/workspaces/*/notebook.lock` to
+   `.gitignore` if not already present.
 6. Do not commit. Print `Initialised hermetic in <repo>.` (preceded by `Created a git
    repository.` after step 1's `git init`), then the next steps: describe the project in the
    root `CLAUDE.md`, commit, `hermetic new`, `hermetic agent`, review and merge or resume.
@@ -195,39 +197,98 @@ Notes (verified, see §7):
 - Never re-run `claude -w <id>` to resume: it reuses the worktree but starts a new
   conversation.
 
-### 3.4 `hermetic explore [<ID>]`
+### 3.4 `hermetic nb …`: the live notebook
 
-Starts a live marimo session for the agent to work in. Normally called by the agent from
-inside its worktree, where the ID may be left out (§3.9). Runs in the foreground until stopped (Ctrl-C), so the agent should run it
-in the background.
+**Proposed 2026-12-05 at the researcher's request, pending review.** Replaces
+`hermetic explore` and `hermetic open`. Everything the agent does in its notebook goes through
+these commands; it never calls marimo itself. Inside an agent's worktree the ID is left out
+(§3.9); elsewhere every `nb` command takes the ID first (`hermetic nb start Q0001`).
 
-1. Fail if `.hermetic/workspaces/<ID>/notebook.py` does not exist.
-2. Fail unless `SYSTEM FLUSH LOGS` is allowed and `system.query_log` is readable (the run
-   will need both; added 2026-12-05 after the first end-to-end test).
-3. `CREATE DATABASE IF NOT EXISTS scratch_<id>` on ClickHouse.
-4. Set the environment (§4) with `HERMETIC_RUN=explore`, `HERMETIC_DB=scratch_<id>`,
-   `HERMETIC_OUT=<system temp dir>/hermetic/<ID>/explore` (outside the repo, so the tree
-   stays clean; create it).
-5. Pick a free local port and start:
-```bash
-uvx marimo@0.26.1 edit --sandbox --headless --port <port> .hermetic/workspaces/<ID>/notebook.py
+#### The kernel and its lock
+
+- `nb start` does what `explore` did (query-log check, `scratch_<id>`, environment with
+  `HERMETIC_RUN=explore`, `HERMETIC_DB=scratch_<id>`,
+  `HERMETIC_OUT=<system temp dir>/hermetic/<ID>/nb`, `marimo edit --sandbox --headless` on a
+  free port, one websocket attach, the notebook ID from `pair list --url <url>` with retries),
+  **in a background process of its own** (own process group, output to
+  `<system temp dir>/hermetic/<ID>/marimo.log`). It then runs every cell once, so the kernel
+  matches the notebook, writes the lock, prints the URL, the notebook path, the number of
+  cells and how many failed, and `Ready.`, and returns. With a live lock, it prints that
+  kernel's details instead of starting a second one.
+- The lock is `.hermetic/workspaces/<ID>/notebook.lock`, next to the notebook in the checkout
+  that started it (main checkout or agent worktree), mode 0600, ignored by git (§3.1). JSON:
+  `question`, `url` (with `access_token`), `notebook_id`, `pid` (the background hermetic
+  process), `port`, `notebook`, `checkout`, `out`, `started_at`, `hermetic_version`, `format`
+  (1). Fixed facts only; cells and their status are read live. A lock whose `pid` is gone is
+  stale: ignored, and replaced by the next `nb start`.
+- `nb stop` sends SIGTERM to the lock's `pid`; that process stops marimo's process group and
+  removes the lock. Waits up to 30 s, then prints `Stopped. Notebook saved: <N> cells.`
+- `nb open [--print]` opens the lock's URL in the browser (`--print` only prints it). Allowed
+  for the agent: the brief tells it to open the notebook right after `nb start`.
+- Every change goes through the server, which saves `notebook.py` at once; nothing else writes
+  the file while the kernel runs.
+
+#### Cells
+
+| Command | Does |
+|---|---|
+| `nb list` | The cells in order: position, ID, status, kind (`python`, `sql`, `markdown`), first line of code, names defined. |
+| `nb show ID` | One cell's code and its last result block, without running it. |
+| `nb eval < python` | Runs the code in the kernel's scratchpad (it sees the notebook's variables), not as a cell; prints the value of its last expression and its stdout/stderr. Nothing is saved. |
+| `nb append [--sql [--as NAME] \| --md] < code` | Creates a cell at the end, runs it, prints its result block. |
+| `nb insert (--after ID \| --before ID) [--sql … \| --md] < code` | The same, at a position. |
+| `nb replace ID [--sql … \| --md] < code` | Replaces the cell's code, reruns it, prints its result block. |
+| `nb move ID (--after ID \| --before ID)` | Moves a cell. |
+| `nb rm ID` | Deletes a cell. |
+| `nb rerun ID` | Runs a cell again and prints its result block. |
+
+- Code always comes on stdin. `--sql` wraps it as `NAME = mo.sql(f"""<sql>""", engine=client)`
+  (`NAME` defaults to `_df`), so the query goes through the logged client; `--md` wraps it as
+  `mo.md(r"""<text>""")`. Text containing `"""` is refused for both.
+- Every cell is created and replaced with `hide_code=True`; there is no option to show code.
+- Positions 1 and 2 (the connection cell and the title cell, §6.2) are fixed: they cannot be
+  replaced, moved or removed, and nothing can be inserted before position 3.
+- A command that runs a cell makes two `pair execute` calls: the first changes and runs
+  (marimo applies the change and waits for the run), the second reads the result, because a
+  call only sees outputs from before it started (§7).
+- `--timeout SECONDS` (default 600) on every command that runs a cell. On timeout, or when the
+  command itself is stopped, the cell is interrupted (marimo interrupts the kernel when the
+  `pair execute` client disconnects) and the block says `interrupted`.
+
+#### The result block
+
 ```
-   Parse the printed URL (contains `access_token`).
-6. Attach once with a websocket client so the notebook session is created (a headless server
-   has no session until something connects; the session then survives the disconnect).
-   This uses a marimo-internal endpoint, which is why marimo is pinned. Implement it as a
-   small Python function (`ws_attach`) in hermetic.
-7. Get the notebook ID from `uvx marimo@0.26.1 pair list`.
-8. Print: URL, notebook ID, scratch database, artifacts folder, server log, a reminder of how
-   to send code (`uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`), that every
-   change is saved to `notebook.py` right away, how to stop it, then `Ready.`.
-9. Keep running until interrupted; on exit, stop the marimo server.
+cell FjMc · ok
+── output ──
+   a    b
+   0    0
+   …
+… (5000 rows in total, 20 shown)
+── stdout ──
+hello
+── also ran ──
+XOeZ ok · TVaT error
+```
 
-`hermetic explore [<ID>] --status` prints this repository's running server for the ID (URL,
-notebook ID, database, artifacts folder, PID) or `No explore server is running for <ID>.`.
-`hermetic explore [<ID>] --stop` sends SIGTERM to that server's `hermetic explore` process,
-waits up to 30 s for it to exit (it stops marimo's process group), and prints
-`Stopped. Notebook saved: <N> cells in <path>.`; it fails if no server is running.
+- Status: `ok` (marimo's `idle` without errors), `error`, `interrupted`, `stale`, or marimo's
+  other names.
+- Output: tables as text (up to 20 rows of the page marimo sends, with the total), markdown and
+  HTML as text, images saved under `<out>/cells/` with the path shown, anything else by MIME
+  type and size. stdout and stderr per cell, `── error ──` with marimo's errors; long texts
+  are cut at 4000 characters.
+- `also ran`: the other cells marimo ran because of the change, with their status.
+- Exit code: 0 if the cell is `ok`, 1 otherwise, 2 if hermetic itself failed (no kernel,
+  marimo unreachable, bad arguments).
+
+#### Before a run, and dependencies
+
+- `nb check`: runs the **saved** notebook top to bottom the way `hermetic run` would
+  (`marimo export html --sandbox`, `HERMETIC_RUN=check`, `HERMETIC_DB=scratch_<id>`, a temp
+  `HERMETIC_OUT`), records nothing, and prints `ok` or the failing cells with their errors.
+  Works with or without a running kernel.
+- `nb dep add NAME…`: installs the packages in the kernel's sandbox and pins them in the
+  notebook's PEP 723 header (marimo's `ctx.packages.add` does both), so `hermetic run` gets
+  them. Needs a running kernel.
 
 ### 3.5 `hermetic run [<ID>] [--force]`
 
@@ -272,18 +333,20 @@ uvx marimo@0.26.1 export html --sandbox .hermetic/workspaces/<ID>/notebook.py \
 11. Print the run reference, the commit, and the status. Exit non-zero if the run failed,
     naming the failed stage and error. Failed runs are kept, not deleted.
 
-### 3.6 `hermetic open <ID> [--print]`
+### 3.6 `hermetic ps [-a]`
 
-Added 2026-12-04 at the researcher's request: lets the human open the notebook the agent is
-exploring, from the main checkout or any worktree of the same repository.
+**Proposed 2026-12-05 at the researcher's request, pending review.** A table of questions, like
+`docker ps`, for the human or a coordinator; refused inside an agent's worktree.
 
-1. While `hermetic explore <ID>` runs, it records `url` (with `access_token`), `notebook_id`,
-   its `pid`, the notebook path and the repository's git common dir in
-   `<system temp dir>/hermetic/<ID>/server.json` (mode 0600), and removes the file on exit.
-2. `hermetic open <ID>` fails if there is no record or its process is gone ("no explore
-   server is running for <ID>"), or if the record belongs to another repository.
-3. Otherwise it prints the URL and the notebook path and opens the URL in the default
-   browser; `--print` only prints.
+| Column | From |
+|---|---|
+| `ID` | `.hermetic/workspaces/` of the main checkout |
+| `TITLE` | the `# Question:` line of its `CLAUDE.md`, cut to 40 characters |
+| `STATE` | `new` (no worktree), `working` (worktree, not finished), `finished` (branch `worktree-<id>` ends with a `hermetic: finish <ID>` commit), `merged` (that branch is contained in `HEAD` of the main checkout) |
+| `NOTEBOOK` | `running · <N> cells` from a live lock (main checkout or `.claude/worktrees/*`), else `-` |
+| `LATEST RUN` | the run with the highest `started_at` (in the worktree if there is one) and its status |
+
+Without `-a`, only questions with a worktree or a live notebook; `-a` lists all.
 
 ### 3.7 `hermetic finish [<ID>]`
 
@@ -291,8 +354,8 @@ Added 2026-12-05 at the researcher's request. The agent hands its work over to t
 is not the end of the workspace: the human may resume the agent, which then finishes again.
 
 1. Fail unless run inside an agent's worktree (§3.9).
-2. Fail if `hermetic explore <ID>` of this repository is still running ("stop it (kill
-   <pid>)").
+2. Fail if the workspace has a live `notebook.lock` in this checkout ("stop it with
+   `hermetic nb stop`").
 3. Fail if `git status --porcelain` is not empty ("commit them").
 4. Take the latest run of the workspace (highest `started_at` in
    `.hermetic/runs/<ID>/*/run.json`). Fail if there is none, if it failed, if it was forced,
@@ -307,7 +370,7 @@ hermetic never merges: the human does.
 ### 3.8 `hermetic help [<command>]`
 
 Added 2026-12-05 at the researcher's request. Without an argument, the same as
-`hermetic --help`: an overview of the workflow (init, new, agent, explore → run → finish,
+`hermetic --help`: an overview of the workflow (init, new, agent, nb → run → finish,
 review, merge or resume), the rule for agent worktrees, and the list of commands. With a
 command, its help (the same as `hermetic <command> --help`).
 
@@ -318,11 +381,12 @@ in this order: `HERMETIC_QUESTION` is a workspace ID (set by `hermetic agent` fo
 session), or the repository root has a `workspace` link to `.hermetic/workspaces/<ID>`, or the
 repository root is `.claude/worktrees/<id>`. There:
 
-- `explore`, `run` and `finish` work for that workspace only, and the ID may be left out;
-- every other command, or one of those three with another ID, fails with a message written
-  for the agent: what is not available, that only `hermetic explore`, `hermetic run` and
-  `hermetic finish` work here, and to finish its work in `workspace/` and run
-  `hermetic finish`.
+- `nb …` (all of it), `run` and `finish` work for that workspace only, and the ID is left out
+  (proposed with §3.4, pending review; it was `explore`, `run`, `finish`);
+- every other command (`init`, `new`, `agent`, `ps`, `doctor`), or an allowed one with another
+  ID, fails with a message written for the agent: what is not available, that only
+  `hermetic nb …`, `hermetic run` and `hermetic finish` work here, and to finish its work in
+  `workspace/` and run `hermetic finish`.
 
 This prevents mistakes, not a determined agent (it could leave the worktree or unset the
 variable); the template's rules cover the rest.
@@ -357,10 +421,10 @@ Names are fixed in v0 (configurable later).
 | `HERMETIC_CLICKHOUSE_PORT` | user's shell | HTTP port, default `8123` |
 | `HERMETIC_CLICKHOUSE_USER` | user's shell | required |
 | `HERMETIC_CLICKHOUSE_PASSWORD` | user's shell | required (may be empty) |
-| `HERMETIC_QUESTION` | `agent`, `explore`, `run` | workspace ID, e.g. `Q0001` |
-| `HERMETIC_RUN` | `explore`, `run` | run ID, or `explore` |
-| `HERMETIC_DB` | `explore`, `run` | `scratch_q0001` or `run_q0001_r7f3a2` |
-| `HERMETIC_OUT` | `explore`, `run` | absolute path where the notebook writes artifacts |
+| `HERMETIC_QUESTION` | `agent`, `nb`, `run` | workspace ID, e.g. `Q0001` |
+| `HERMETIC_RUN` | `nb`, `run` | run ID, `explore` (live kernel) or `check` (`nb check`) |
+| `HERMETIC_DB` | `nb`, `run` | `scratch_q0001` or `run_q0001_r7f3a2` |
+| `HERMETIC_OUT` | `nb`, `run` | absolute path where the notebook writes artifacts |
 
 hermetic itself also uses the four `HERMETIC_CLICKHOUSE_*` variables for its own ClickHouse
 calls (create database, flush logs, read query log, count rows).
@@ -474,6 +538,23 @@ if any cell errors; a headless `marimo edit` server creates a notebook session o
 client connects (one websocket attach is enough, and the session survives disconnect);
 `marimo pair list` / `pair execute` work against that session.
 
+Verified 2026-12-05 for `hermetic nb` (marimo 0.26.1; `tests/test_nb_live.py` checks the core):
+
+| Behaviour | Result |
+|---|---|
+| `pair list` without `--url` | May not find the server: always pass `--url` |
+| `pair list --url` right after the attach | Can be empty for a moment: retry |
+| Code-mode mutations (`create_cell`, `edit_cell`, `run_cell`, …) | Applied when the `async with` block exits, which waits for the queued runs |
+| A cell's `output` / `console_outputs` read in the call that ran it | `None` / empty: a snapshot from the call's start. Read them in a second call |
+| A cell's stdout | Also echoed in the call's `stdout` |
+| A cell that raises | The call reports `"outcome": "failed"` and exits 1, traceback in its `stderr`; the cell's status is `exception`, with structured `errors` |
+| DataFrame output | `text/html` `<marimo-table>`: `data-data` (an HTML-escaped JSON string of a JSON list, first page) and `data-total-rows` |
+| `mo.md` output | `text/markdown` holding HTML |
+| The `pair execute` client is killed while a cell runs | The kernel is interrupted; the cell's status becomes `interrupted` |
+| `ctx.packages.add("six")` on a sandboxed server | Installed, and pinned in the PEP 723 header (`"six==1.17.0"`) |
+| `create_cell` | Saved at once as `@app.cell(hide_code=True)` (the default) |
+| Cells of a freshly started server | Not run (the title cell is `stale`): `nb start` runs them once |
+
 ---
 
 ## 8. Implementation notes
@@ -518,8 +599,12 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
    non-zero exit code.
 9. Unit tests cover the agent's worktree (only its own workspace visible, the link,
    committing and merging), the refusals inside it (§3.9) and `hermetic finish`.
-10. `hermetic agent` and `hermetic explore` are tested manually (they need Claude Code and a
-   browser-less marimo attach); document the manual check in the README (`docs/DEVELOPMENT.md`).
+10. `hermetic agent` is tested manually (it needs Claude Code); document the manual check in
+   `docs/DEVELOPMENT.md`.
+11. `hermetic nb` (proposed, §3.4) is tested against a real headless marimo server when
+   `HERMETIC_LIVE_MARIMO=1` (`tests/test_nb_live.py`): start, every cell command, the result
+   block, timeouts, `stop`; `nb check` and `nb dep add` too. Unit tests cover the lock, the
+   result block and `ps` without a server.
 
 ---
 
