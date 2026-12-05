@@ -166,7 +166,7 @@ Without `--resume`:
    If a step fails, the worktree and branch are removed again.
 5. With `HERMETIC_QUESTION=<ID>` added to the environment, exec:
 ```bash
-claude <permissions> -w <id> -n <session name> --rc -- "Read .hermetic/workspaces/<ID>/CLAUDE.md first, then begin."
+claude <permissions> -w <id> -n <session name> --rc -- "Read workspace/CLAUDE.md first, then begin."
 ```
 
 With `--resume`:

@@ -17,7 +17,7 @@ def test_agent_new_session_command(initialised: Path):
     assert launch.cwd == initialised
     assert launch.argv == [
         "claude", *PERMISSIONS, "-w", "q0001", "-n", "Q0001 · q", "--rc", "--",
-        "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.",
+        "Read workspace/CLAUDE.md first, then begin.",
     ]  # fmt: skip
     assert launch.env == {"PATH": "/bin", **CH, "HERMETIC_QUESTION": "Q0001"}
 
@@ -73,8 +73,7 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
     assert started.returncode == 0, started.stderr
     assert f"cwd={initialised}\n" in started.stdout and "q=Q0001\n" in started.stdout
     assert started.stdout.endswith(
-        "-w|q0001|-n|Q0001 · q|--rc|--|"
-        "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.|"
+        "-w|q0001|-n|Q0001 · q|--rc|--|Read workspace/CLAUDE.md first, then begin.|"
     )
     worktree = initialised / ".claude/worktrees/q0001"
     assert (worktree / "workspace/notebook.py").is_file()

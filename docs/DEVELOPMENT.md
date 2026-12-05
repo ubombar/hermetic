@@ -81,7 +81,7 @@ Start it from a real terminal: the first time in a repo, Claude Code asks you to
 folder, and it refuses to start without a terminal to ask in.
 
 1. `hermetic agent Q0001` (from the repo root) opens Claude Code; its first turn is
-   "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin."
+   "Read workspace/CLAUDE.md first, then begin."
 2. `.claude/worktrees/q0001` exists on branch `worktree-q0001`; the session appears as
    `Q0001 · Count the rows up to 1000` on claude.ai with Remote Control on;
    `echo $HERMETIC_QUESTION` in the session's shell prints `Q0001`.

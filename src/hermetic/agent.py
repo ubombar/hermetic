@@ -106,7 +106,7 @@ def plan(
     claude_md = repo.workspace(ws) / "CLAUDE.md"
     text = claude_md.read_text(encoding="utf-8", errors="replace") if claude_md.is_file() else ""
     name = session_name(ws, name, text)
-    message = f"Read .hermetic/workspaces/{ws}/CLAUDE.md first, then begin."
+    message = "Read workspace/CLAUDE.md first, then begin."
     argv = ["claude", *PERMISSIONS, "-w", ws.lower(), "-n", name, "--rc", "--", message]
     return Launch(repo.root, argv, env, worktree, False)
 
