@@ -1,7 +1,9 @@
 """The research repo: layout under `.hermetic/`, and workspace and run IDs."""
 
+import os
 import re
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from hermetic import git
 from hermetic.errors import HermeticError
 
 WORKSPACE_ID = re.compile(r"^Q\d{4}$")
+LINK = "workspace"  # the agent's link to its workspace folder, at the worktree root
 
 
 def workspace_id(value: str) -> str:
@@ -76,6 +79,16 @@ class Repo:
     def worktree(self, ws: str) -> Path:
         return self.root / ".claude" / "worktrees" / ws.lower()
 
+    def link_target(self) -> str | None:
+        """The workspace ID the `workspace` link at the root points to, if there is one."""
+        link = self.root / LINK
+        if not link.is_symlink():
+            return None
+        target = Path(os.readlink(link))
+        if target.parent.as_posix() == ".hermetic/workspaces" and WORKSPACE_ID.match(target.name):
+            return target.name
+        return None
+
     def existing_workspaces(self) -> list[str]:
         if not self.workspaces.is_dir():
             return []
@@ -95,3 +108,25 @@ class Repo:
 
     def relative(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
+
+
+def agent_question(cwd: Path, env: Mapping[str, str]) -> str | None:
+    """The workspace ID when hermetic runs inside an agent's worktree (SPEC 3.9), else None.
+
+    Signals, in order: `HERMETIC_QUESTION` (set by `hermetic agent` for the whole session),
+    the `workspace` link at the repo root, a checkout under `.claude/worktrees/<id>`.
+    """
+    value = env.get("HERMETIC_QUESTION", "").strip().upper()
+    if WORKSPACE_ID.match(value):
+        return value
+    try:
+        repo = Repo.find(cwd)
+    except HermeticError:
+        return None
+    linked = repo.link_target()
+    if linked:
+        return linked
+    name = repo.root.name.upper()
+    if repo.in_claude_worktree and WORKSPACE_ID.match(name):
+        return name
+    return None

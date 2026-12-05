@@ -1,6 +1,7 @@
 """`hermetic agent`: start or resume the workspace's Claude Code session (SPEC 3.3)."""
 
 import os
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 from hermetic import git
 from hermetic.clickhouse import Connection
 from hermetic.errors import HermeticError
-from hermetic.repo import Repo, workspace_id
+from hermetic.repo import LINK, Repo, workspace_id
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,8 @@ class Launch:
     cwd: Path
     argv: list[str]
     env: dict[str, str]
+    worktree: Path
+    resume: bool
 
 
 TITLE_LENGTH = 60
@@ -69,7 +72,7 @@ def plan(
     if resume:
         if not worktree.is_dir():
             raise HermeticError(f"no worktree for {ws}, run without --resume")
-        return Launch(worktree, ["claude", "--continue", "--rc"], env)
+        return Launch(worktree, ["claude", "--continue", "--rc"], env, worktree, True)
     if not git.exists_in_head(repo.root, f".hermetic/workspaces/{ws}"):
         raise HermeticError(
             f"workspace {ws} is not in the current commit: create it with `hermetic new` "
@@ -77,15 +80,65 @@ def plan(
         )
     if worktree.exists():
         raise HermeticError(f"worktree for {ws} already exists, use --resume")
+    if git.exists_in_head(repo.root, LINK):
+        raise HermeticError(
+            f"the repository has its own {LINK}/ at the root, which the agent's {LINK} link "
+            "would hide: rename or move it first"
+        )
+    if git.branch_exists(repo.root, f"worktree-{ws.lower()}"):
+        raise HermeticError(
+            f"branch worktree-{ws.lower()} already exists without a worktree: "
+            f"delete it (git branch -D worktree-{ws.lower()}) or rename it first"
+        )
     claude_md = repo.workspace(ws) / "CLAUDE.md"
     text = claude_md.read_text(encoding="utf-8", errors="replace") if claude_md.is_file() else ""
     name = session_name(ws, name, text)
     message = f"Read .hermetic/workspaces/{ws}/CLAUDE.md first, then begin."
-    return Launch(repo.root, ["claude", "-w", ws.lower(), "-n", name, "--rc", "--", message], env)
+    argv = ["claude", "-w", ws.lower(), "-n", name, "--rc", "--", message]
+    return Launch(repo.root, argv, env, worktree, False)
+
+
+def sparse_patterns(ws: str) -> list[str]:
+    """The agent's view: the whole repository except .hermetic/, plus its own two folders."""
+    return ["/*", "!/.hermetic/", f"/.hermetic/workspaces/{ws}/", f"/.hermetic/runs/{ws}/"]
+
+
+def link(worktree: Path, ws: str) -> None:
+    """`workspace` -> `.hermetic/workspaces/<ID>`, kept out of git by the shared exclude file."""
+    path = worktree / LINK
+    if not path.is_symlink() and not path.exists():
+        path.symlink_to(Path(".hermetic") / "workspaces" / ws)
+    exclude = git.common_dir(worktree) / "info" / "exclude"
+    text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    if f"/{LINK}" not in text.splitlines():
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        prefix = "" if not text or text.endswith("\n") else "\n"
+        exclude.write_text(f"{text}{prefix}/{LINK}\n", encoding="utf-8")
+
+
+def prepare(root: Path, ws: str, worktree: Path) -> None:
+    """Create the agent's worktree as `claude -w` would, but sparse, with the link (SPEC 3.3)."""
+    branch = f"worktree-{ws.lower()}"
+    git.git(root, "worktree", "add", "--quiet", "--no-checkout", "-b", branch, str(worktree))
+    try:
+        git.git(worktree, "sparse-checkout", "set", "--no-cone", *sparse_patterns(ws))
+        git.git(worktree, "checkout", "--quiet")
+        link(worktree, ws)
+    except (HermeticError, OSError):
+        git.git(root, "worktree", "remove", "--force", str(worktree))
+        git.git(root, "branch", "-D", branch)
+        raise
 
 
 def agent(cwd: Path, ws: str, resume: bool, name: str | None = None) -> None:
     launch = plan(cwd, ws, resume, os.environ, name)
+    if shutil.which(launch.argv[0], path=launch.env.get("PATH")) is None:
+        raise HermeticError("`claude` was not found on PATH: install Claude Code")
+    ws = workspace_id(ws)
+    if launch.resume:
+        link(launch.worktree, ws)
+    else:
+        prepare(launch.cwd, ws, launch.worktree)
     os.chdir(launch.cwd)
     try:
         os.execvpe(launch.argv[0], launch.argv, launch.env)

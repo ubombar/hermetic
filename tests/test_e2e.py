@@ -96,7 +96,7 @@ def test_definition_of_done(git_repo: Path, ch):
     # 1. init creates the layout and .gitignore lines; a second init fails.
     first = hermetic(repo, "init")
     assert first.returncode == 0, first.stderr
-    assert "Initialised. Review and commit .hermetic/ and .gitignore." in first.stdout
+    assert "Initialised hermetic in" in first.stdout and "Next steps:" in first.stdout
     for path in ("workspaces/.gitkeep", "runs/.gitkeep", "CLAUDE.md.template"):
         assert (repo / ".hermetic" / path).is_file()
     ignored = (repo / ".gitignore").read_text().splitlines()

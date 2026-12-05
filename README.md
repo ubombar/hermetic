@@ -40,6 +40,11 @@ Exploration stays fast and messy. Results stay honest.
 - 🧪 **One command per question.** `hermetic new` turns a question (title + content on stdin) into a committed
   workspace. `hermetic agent` starts a named Claude Code session in its own worktree, with
   Remote Control on.
+- 🙈 **The agent sees only its own question.** Its worktree is your repository without
+  `.hermetic/`, plus a `workspace/` link to its own folder: no other questions, no other
+  runs. Inside it, only `explore`, `run` and `finish` work.
+- 🔁 **Hand over, review, resume.** The agent ends with `hermetic finish`; you merge its
+  branch, or resume it with more to do and it finishes again.
 - 🔍 **Provenance from the database itself.** Every query is tagged with
   `log_comment = "Q0001/<run>"`, and `run.json` is built from ClickHouse's
   `system.query_log`: nothing relies on the agent reporting honestly.
@@ -52,7 +57,7 @@ Exploration stays fast and messy. Results stay honest.
   `--force` it, and then the dirty paths are recorded.
 - 👀 **Watch the agent work.** `hermetic open Q0001` opens the live notebook the agent is
   editing in your browser.
-- 🪶 **Small and boring on purpose.** Plain git, plain files, about 800 lines of Python.
+- 🪶 **Small and boring on purpose.** Plain git, plain files, about 1,200 lines of Python.
   No server, no database of its own, no lock-in: everything hermetic writes is a folder in
   your repo.
 
@@ -65,7 +70,9 @@ flowchart LR
     A -->|hermetic explore| E["live marimo notebook<br/>scratch_q0001"]
     E -->|agent commits| C["committed notebook"]
     C -->|hermetic run| R["run Q0001/r7f3a2<br/>report.html · artifacts/ · run.json<br/>read-only"]
-    R -->|you review & merge| M["main"]
+    R -->|hermetic finish| F["handed over"]
+    F -->|you review & merge| M["main"]
+    F -->|hermetic agent --resume| A
 ```
 
 ## Quickstart
@@ -86,10 +93,11 @@ export HERMETIC_CLICKHOUSE_USER=me
 export HERMETIC_CLICKHOUSE_PASSWORD=...
 ```
 
-Then, in any git repository with at least one commit:
+Then, in your research folder (hermetic runs `git init` if it is not a git repository yet):
 
 ```bash
-hermetic init                        # creates .hermetic/ and .gitignore lines
+hermetic init                        # creates .hermetic/ and .gitignore lines, prints next steps
+$EDITOR CLAUDE.md                    # describe your project and data: every agent reads it
 git add -A && git commit -m "hermetic init"
 
 hermetic new "What is the 100th prime number?" <<'EOF'   # prints Q0001, commits it
@@ -99,13 +107,17 @@ EOF
 hermetic agent Q0001                 # session "Q0001 · What is the 100th prime number?"
 ```
 
-The agent reads its brief, explores in the notebook, commits, runs `hermetic run Q0001`,
-commits the run on its branch and reports back with the run reference. You review it and
-merge:
+The agent works in `workspace/` (its own worktree, where the rest of `.hermetic/` is not
+visible): it explores in the notebook, commits, runs `hermetic run`, commits the run, calls
+`hermetic finish` and reports back with the run reference. You review it, then either merge
+or ask for more:
 
 ```bash
-git merge worktree-q0001
+git merge worktree-q0001                     # take the work into main
+hermetic agent Q0001 --resume                # or: continue the session, it finishes again
 ```
+
+`hermetic help` shows the whole workflow and every command.
 
 ## What a run looks like
 
@@ -147,13 +159,18 @@ The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
 
 | Command | What it does |
 |---|---|
-| `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and ignore `.claude/worktrees/` and `__marimo__/`. Never commits. |
+| `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and ignore `.claude/worktrees/` and `__marimo__/`; runs `git init` if needed. Never commits. |
 | `hermetic new TITLE [--parent ID]… < content` | Create the next workspace from the question title and its content on stdin (required), render its `CLAUDE.md` and notebook, commit. |
-| `hermetic agent ID [--name NAME]` | Start the workspace's Claude Code session in its own worktree, with Remote Control. |
+| `hermetic agent ID [--name NAME]` | Prepare the workspace's worktree (only its own workspace visible, `workspace/` link) and start its Claude Code session there, with Remote Control. |
 | `hermetic agent ID --resume` | Continue the same session later. |
-| `hermetic explore ID` | Run a live, headless marimo session on the notebook for the agent (scratch database). |
+| `hermetic explore [ID]` | Run a live, headless marimo session on the notebook for the agent (scratch database). |
 | `hermetic open ID [--print]` | Open the notebook the agent is exploring in your browser. |
-| `hermetic run ID [--force]` | The official run: execute the committed notebook, record `run.json`, make the run read-only. |
+| `hermetic run [ID] [--force]` | The official run: execute the committed notebook, record `run.json`, make the run read-only. |
+| `hermetic finish [ID]` | The agent hands over: checks everything is committed and the latest run matches the notebook, commits `hermetic: finish ID`. |
+| `hermetic help [COMMAND]` | The workflow overview, or one command's details. |
+
+Inside an agent's worktree the ID can be left out, and every other command refuses with a
+message that tells the agent what to do instead.
 
 ## The notebook contract
 
@@ -177,7 +194,8 @@ Both the brief (`.hermetic/CLAUDE.md.template`) and the conventions are yours to
 - **Trust the record, not the agent.** Provenance comes from git and the database, not from
   what the agent says it did.
 - **Keep the human in charge.** hermetic never merges, never accepts results and never
-  deletes data. You decide which runs count.
+  deletes data. You decide which runs count, and what carries over from one question to the
+  next (through your `CLAUDE.md`).
 
 ## Status
 

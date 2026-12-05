@@ -12,8 +12,9 @@ described here. Anything not described here is out of scope (see §10).
 hermetic does two things:
 
 1. **Workspaces.** Gives a piece of research work an ID, a folder with a `CLAUDE.md` and a
-   marimo notebook, its own git worktree, and a Claude Code session attached to it that can
-   also be opened from claude.ai and the Claude apps (Remote Control).
+   marimo notebook, its own git worktree (which shows the agent only its own workspace), and a
+   Claude Code session attached to it that can also be opened from claude.ai and the Claude
+   apps (Remote Control).
 2. **Traceable runs.** Turns a committed marimo notebook into an immutable run record: the
    rendered HTML report, the artifacts the notebook wrote, and a manifest (`run.json`) that
    records exactly what produced them (commit, SQL, ClickHouse tables, hashes).
@@ -24,11 +25,13 @@ Those are conventions of the user and live outside `.hermetic/`. hermetic never 
 ### Workflow it supports
 
 1. `hermetic new` creates a workspace from a question title and its content (stdin).
-2. `hermetic agent` starts a Claude Code session in the workspace's worktree.
+2. `hermetic agent` prepares the workspace's worktree and starts a Claude Code session in it.
 3. The agent calls `hermetic explore` and works live in the marimo notebook (scratch
    database, nothing official).
-4. When done, the agent commits, then calls `hermetic run`. Only runs produce results that
-   may be cited.
+4. When done, the agent commits, calls `hermetic run`, commits the run, and calls
+   `hermetic finish` to hand the work over. Only runs produce results that may be cited.
+5. The human reviews the run and merges the branch, or resumes the agent with more to do
+   (steps 3–4 again, as often as needed).
 
 ---
 
@@ -53,7 +56,11 @@ hermetic is used inside an existing git repository (the "research repo").
 │               ├── export.log       # stdout/stderr of the export
 │               └── artifacts/       # anything the notebook wrote: csv, png, parquet, md, …
 └── .claude/worktrees/               # IGNORED: Claude Code's worktrees, one per workspace
-    └── q0001/                       # full checkout on branch worktree-q0001
+    └── q0001/                       # sparse checkout on branch worktree-q0001 (§3.3)
+        ├── …                        # the whole repository except .hermetic/, plus:
+        ├── .hermetic/workspaces/Q0001/
+        ├── .hermetic/runs/Q0001/    # once the agent has run
+        └── workspace -> .hermetic/workspaces/Q0001   # untracked link
 ```
 
 - `.hermetic/` is fully tracked. Worktrees only contain committed files, so the workspace must
@@ -84,12 +91,15 @@ non-zero on failure, with a one-line error saying what to do.
 
 Initialises the research repo.
 
-1. Fail if not inside a git repository.
+1. If not inside a git repository, run `git init` in the current directory (changed
+   2026-12-05 at the researcher's request; it used to fail).
 2. Fail if `.hermetic/` already exists ("already initialised").
 3. Create `.hermetic/`, `.hermetic/workspaces/`, `.hermetic/runs/` (with `.gitkeep` files).
 4. Write the default `.hermetic/CLAUDE.md.template` (§6.1).
 5. Append `.claude/worktrees/` and `__marimo__/` to `.gitignore` if not already present.
-6. Do not commit. Print: "Initialised. Review and commit .hermetic/ and .gitignore."
+6. Do not commit. Print `Initialised hermetic in <repo>.` (preceded by `Created a git
+   repository.` after step 1's `git init`), then the next steps: describe the project in the
+   root `CLAUDE.md`, commit, `hermetic new`, `hermetic agent`, review and merge or resume.
 
 ### 3.2 `hermetic new TITLE [--parent Q0003]... < stdin`
 
@@ -117,9 +127,11 @@ Steps:
 6. Create `.hermetic/workspaces/<ID>/`:
    - `CLAUDE.md`: render `.hermetic/CLAUDE.md.template` by replacing `{{QUESTION_ID}}`,
      `{{QUESTION_TITLE}}` (the title, trimmed), `{{QUESTION_CONTENT}}` (stdin text without
-     leading and trailing blank lines) and `{{PARENTS}}`: without parents, nothing; otherwise
-     the sentence "This question is derived from the work on Q0003 and Q0007: read their
-     `CLAUDE.md` and their runs in `.hermetic/runs/` first." followed by a blank line.
+     leading and trailing blank lines), `{{QUESTION_ID_LOWER}}` (e.g. `q0001`) and
+     `{{PARENTS}}`: without parents, nothing; otherwise the sentence "This question is
+     derived from the work on Q0003 and Q0007." followed by a blank line. Parents are a label:
+     the agent cannot see their files (§3.3); what it needs from them the researcher puts in
+     the root `CLAUDE.md`.
    - `notebook.py`: the default notebook (§6.2) with `{{QUESTION_ID}}` replaced.
 7. `git add` the workspace folder and commit with message `hermetic: new workspace <ID>`.
 8. Print the ID.
@@ -135,14 +147,25 @@ Without `--resume`:
 1. Fail if `.hermetic/workspaces/<ID>/` does not exist in the current commit.
 2. Fail if `.claude/worktrees/<id>/` already exists: "worktree for <ID> already exists, use
    --resume".
-3. With `HERMETIC_QUESTION=<ID>` added to the environment, exec:
+3. Fail if `workspace` exists in the current commit (the repository's own folder would be
+   hidden by the link) or if branch `worktree-<id>` already exists.
+4. Prepare the worktree (added 2026-12-05 at the researcher's request), so the agent sees the
+   repository without `.hermetic/`, except its own workspace and runs:
+   - `git worktree add --no-checkout -b worktree-<id> .claude/worktrees/<id>`;
+   - in it, `git sparse-checkout set --no-cone '/*' '!/.hermetic/' '/.hermetic/workspaces/<ID>/'
+     '/.hermetic/runs/<ID>/'`, then `git checkout`;
+   - the link `workspace -> .hermetic/workspaces/<ID>` at the worktree root, and `/workspace`
+     in the shared `info/exclude` of the repository, so the link is never committed.
+   If a step fails, the worktree and branch are removed again.
+5. With `HERMETIC_QUESTION=<ID>` added to the environment, exec:
 ```bash
 claude -w <id> -n <session name> --rc -- "Read .hermetic/workspaces/<ID>/CLAUDE.md first, then begin."
 ```
 
 With `--resume`:
 1. Fail if `.claude/worktrees/<id>/` does not exist ("no worktree for <ID>, run without --resume").
-2. With `HERMETIC_QUESTION=<ID>` in the environment, in directory `.claude/worktrees/<id>/`,
+2. Restore the `workspace` link and the exclude line if missing.
+3. With `HERMETIC_QUESTION=<ID>` in the environment, in directory `.claude/worktrees/<id>/`,
    exec:
 ```bash
 claude --continue --rc
@@ -159,16 +182,16 @@ Session name (`-n`, changed 2026-12-05 at the researcher's request; the worktree
 
 Notes (verified, see §7):
 - The `--` is required: `--rc` takes an optional name and would otherwise swallow the message.
-- Claude creates the worktree at `.claude/worktrees/<id>` on branch `worktree-<id>`, and the
-  session starts at the worktree root. The workspace `CLAUDE.md` is **not** loaded
-  automatically, which is why the first message points to it.
-- Never re-run `claude -w <id>` to resume: it reuses the worktree but starts a new, unnamed
+- `claude -w <id>` finds the worktree hermetic prepared at `.claude/worktrees/<id>` (branch
+  `worktree-<id>`) and uses it; the session starts at the worktree root. The workspace
+  `CLAUDE.md` is **not** loaded automatically, which is why the first message points to it.
+- Never re-run `claude -w <id>` to resume: it reuses the worktree but starts a new
   conversation.
 
-### 3.4 `hermetic explore <ID>`
+### 3.4 `hermetic explore [<ID>]`
 
 Starts a live marimo session for the agent to work in. Normally called by the agent from
-inside its worktree. Runs in the foreground until stopped (Ctrl-C), so the agent should run it
+inside its worktree, where the ID may be left out (§3.9). Runs in the foreground until stopped (Ctrl-C), so the agent should run it
 in the background.
 
 1. Fail if `.hermetic/workspaces/<ID>/notebook.py` does not exist.
@@ -190,9 +213,10 @@ uvx marimo@0.26.1 edit --sandbox --headless --port <port> .hermetic/workspaces/<
    (`uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`).
 8. Keep running until interrupted; on exit, stop the marimo server.
 
-### 3.5 `hermetic run <ID> [--force]`
+### 3.5 `hermetic run [<ID>] [--force]`
 
-The official run. Never commits, never deletes databases.
+The official run. Never commits, never deletes databases. Inside an agent's worktree the ID
+may be left out (§3.9).
 
 1. Fail if `.hermetic/workspaces/<ID>/notebook.py` does not exist.
 2. Check `git status --porcelain`. If not empty: fail ("commit first, or use --force"),
@@ -234,6 +258,48 @@ exploring, from the main checkout or any worktree of the same repository.
    server is running for <ID>"), or if the record belongs to another repository.
 3. Otherwise it prints the URL and the notebook path and opens the URL in the default
    browser; `--print` only prints.
+
+### 3.7 `hermetic finish [<ID>]`
+
+Added 2026-12-05 at the researcher's request. The agent hands its work over to the human. It
+is not the end of the workspace: the human may resume the agent, which then finishes again.
+
+1. Fail unless run inside an agent's worktree (§3.9).
+2. Fail if `hermetic explore <ID>` of this repository is still running ("stop it (kill
+   <pid>)").
+3. Fail if `git status --porcelain` is not empty ("commit them").
+4. Take the latest run of the workspace (highest `started_at` in
+   `.hermetic/runs/<ID>/*/run.json`). Fail if there is none, if it failed, if it was forced,
+   or if `.hermetic/workspaces/<ID>/` differs between the run's `commit` and `HEAD`.
+5. Commit (allowing an empty commit) with message `hermetic: finish <ID>` and body
+   `Run: <ID>/<run>`.
+6. Print the run reference and commit, what the agent reports to the human, and the human's
+   choices: `git merge worktree-<id>` or `hermetic agent <ID> --resume`.
+
+hermetic never merges: the human does.
+
+### 3.8 `hermetic help [<command>]`
+
+Added 2026-12-05 at the researcher's request. Without an argument, the same as
+`hermetic --help`: an overview of the workflow (init, new, agent, explore → run → finish,
+review, merge or resume), the rule for agent worktrees, and the list of commands. With a
+command, its help (the same as `hermetic <command> --help`).
+
+### 3.9 Commands inside an agent's worktree
+
+Added 2026-12-05 at the researcher's request. hermetic is inside an agent's worktree when,
+in this order: `HERMETIC_QUESTION` is a workspace ID (set by `hermetic agent` for the whole
+session), or the repository root has a `workspace` link to `.hermetic/workspaces/<ID>`, or the
+repository root is `.claude/worktrees/<id>`. There:
+
+- `explore`, `run` and `finish` work for that workspace only, and the ID may be left out;
+- every other command, or one of those three with another ID, fails with a message written
+  for the agent: what is not available, that only `hermetic explore`, `hermetic run` and
+  `hermetic finish` work here, and to finish its work in `workspace/` and run
+  `hermetic finish`.
+
+This prevents mistakes, not a determined agent (it could leave the worktree or unset the
+variable); the template's rules cover the rest.
 
 ---
 
@@ -352,6 +418,7 @@ Tested with the current Claude Code release. Do not change these command lines.
 | Re-run `-w` on existing worktree | `claude -w q0001 --rc` | Reuses worktree but starts a **new, unnamed** conversation — don't |
 | `remoteControlAtStartup` via `--settings` | `claude --settings '{"remoteControlAtStartup": true}' ...` | Remote Control does not turn on — don't |
 | Workspace `CLAUDE.md` auto-load | (session started at worktree root) | Not loaded — first message must point to it |
+| `-w` on a worktree hermetic prepared (sparse, with link) | `claude -w q0001 -p "<msg>"` (2026-12-05, Claude Code 2.1.332, headless) | Uses that worktree, sparse view intact |
 | Is `.claude/worktrees/` ignored by default? | `git check-ignore` | No — `hermetic init` must add it |
 
 Verified marimo behaviour (0.26.1): `marimo export html` runs the notebook and exits non-zero
@@ -381,6 +448,7 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
 (`docker run clickhouse/clickhouse-server`) and a throwaway git repo, and passes:
 
 1. `hermetic init` creates the layout and `.gitignore` lines; a second `init` fails.
+   (Unit tests: in a folder without git, `init` runs `git init` first.)
 2. With a dirty tree, `hermetic new` fails.
 3. After committing, `hermetic new --parent ...` with an unknown parent fails;
    `echo "Count something." | hermetic new "Test question"` creates `Q0001`, commits it, and
@@ -400,7 +468,9 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
    `run.json` has `forced: true` and the dirty path.
 8. A notebook with a failing cell produces a run with `status: "failed"`, kept on disk, and a
    non-zero exit code.
-9. `hermetic agent` and `hermetic explore` are tested manually (they need Claude Code and a
+9. Unit tests cover the agent's worktree (only its own workspace visible, the link,
+   committing and merging), the refusals inside it (§3.9) and `hermetic finish`.
+10. `hermetic agent` and `hermetic explore` are tested manually (they need Claude Code and a
    browser-less marimo attach); document the manual check in the README (`docs/DEVELOPMENT.md`).
 
 ---
@@ -414,6 +484,7 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
 - Storing large artifacts outside git.
 - Configurable variable names, config files.
 - Multiple worktrees or agents per workspace.
+- Converting worktrees created before v0.6.0 (full checkouts) to the sparse view.
 - ClickHouse users, permissions and limits.
 
 ---

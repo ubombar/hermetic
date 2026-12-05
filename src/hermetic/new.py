@@ -16,10 +16,7 @@ def parents_note(parent_ids: list[str]) -> str:
         if len(parent_ids) == 1
         else ", ".join(parent_ids[:-1]) + " and " + parent_ids[-1]
     )
-    return (
-        f"This question is derived from the work on {names}: read their `CLAUDE.md` and "
-        "their runs in `.hermetic/runs/` first.\n\n"
-    )
+    return f"This question is derived from the work on {names}.\n\n"
 
 
 def new(cwd: Path, parents: list[str], title: str, content: str) -> str:
@@ -55,6 +52,7 @@ def new(cwd: Path, parents: list[str], title: str, content: str) -> str:
         repo.template.read_text(encoding="utf-8"),
         {
             "QUESTION_ID": ws,
+            "QUESTION_ID_LOWER": ws.lower(),
             "QUESTION_TITLE": title,
             "PARENTS": parents_note(parent_ids),
             "QUESTION_CONTENT": content.strip("\n"),

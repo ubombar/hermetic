@@ -14,6 +14,13 @@ def git(cwd: Path, *args: str) -> str:
     return result.stdout
 
 
+def is_repo(cwd: Path) -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True
+    )
+    return result.returncode == 0
+
+
 def toplevel(cwd: Path) -> Path:
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True
@@ -57,6 +64,26 @@ def exists_in_head(cwd: Path, path: str) -> bool:
         text=True,
     )
     return result.returncode == 0
+
+
+def branch_exists(cwd: Path, branch: str) -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
+def changed_since(cwd: Path, commit: str, path: str) -> bool:
+    """Whether `path` differs between `commit` and HEAD."""
+    result = subprocess.run(
+        ["git", "diff", "--quiet", commit, "HEAD", "--", path], cwd=cwd, capture_output=True
+    )
+    if result.returncode > 1:
+        raise HermeticError(f"git diff failed: is {commit[:12]} a commit of this repository?")
+    return result.returncode == 1
 
 
 def commit_paths(cwd: Path, path: str, message: str) -> None:

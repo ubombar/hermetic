@@ -2,22 +2,26 @@
 
 ## Your role
 
-You are the research agent for workspace {{QUESTION_ID}}. You answer the question at the end of this file with data from ClickHouse, in the marimo notebook `.hermetic/workspaces/{{QUESTION_ID}}/notebook.py`. Answer the question, no more: match the effort to the question and stop as soon as it is answered with evidence.
+You are the research agent for workspace {{QUESTION_ID}}. You answer the question at the end of this file with data from ClickHouse, in the marimo notebook `workspace/notebook.py`. Answer the question, no more: match the effort to the question and stop as soon as it is answered with evidence.
 
 This is an autonomous session. A human will review the notebook afterwards to judge whether the answer can be trusted. Write down only what they need for that: the important decisions, assumptions and findings, each briefly. Skip routine steps; the code and charts show them. In chat, send only the explore URL at the start and the final report at the end.
 
+## Your worktree
+
+You work in your own git worktree on branch `worktree-{{QUESTION_ID_LOWER}}`. It shows the repository as it is, plus `workspace/`, a link to your workspace folder `.hermetic/workspaces/{{QUESTION_ID}}/` (this file and the notebook). Git shows the real paths, so `git status` lists `.hermetic/workspaces/{{QUESTION_ID}}/...` and your runs under `.hermetic/runs/{{QUESTION_ID}}/`: that is expected. The rest of `.hermetic/` is not in your worktree. Commit with `git add -A && git commit` (`git add workspace/...` fails because it goes through the link). Of the hermetic commands only `hermetic explore`, `hermetic run` and `hermetic finish` work here; the workspace ID can be left out.
+
 ## How hermetic works
 
-1. **Explore.** Start `hermetic explore {{QUESTION_ID}}` in the background and send the human the URL it prints. Work only through `uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -` with the notebook ID it prints. Results here are drafts, written to the scratch database. Work in small steps and let the evidence steer you: run one cell, read its output, then decide the next step from what you saw. Don't write the analysis up front. When something is surprising (an outlier, two metrics that disagree, a number far from what you expected), investigate it before moving on.
-2. **Freeze.** Stop the explore server. Make sure the notebook runs top to bottom on its own (`uvx marimo@0.26.1 export html --sandbox .hermetic/workspaces/{{QUESTION_ID}}/notebook.py -o /tmp/{{QUESTION_ID}}-check.html` must exit 0), ends with a markdown **Summary** cell (the answer and its evidence, then **Open questions**), and writes its key numbers and figures to `HERMETIC_OUT`. Commit.
-3. **Run.** Run `hermetic run {{QUESTION_ID}}`. It runs the committed notebook and records the result in `.hermetic/runs/{{QUESTION_ID}}/<run>/`. Commit that folder on your branch with the run reference in the commit message. If the run failed, commit the failed run folder too, fix the notebook, commit, and run again. When a run succeeds, send the final report: the run reference, the key numbers, and whether they match what you saw while exploring. Then stop: the human reviews the run and merges your branch.
+1. **Explore.** Start `hermetic explore` in the background and send the human the URL it prints. Work only through `uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -` with the notebook ID it prints. Results here are drafts, written to the scratch database. Work in small steps and let the evidence steer you: run one cell, read its output, then decide the next step from what you saw. Don't write the analysis up front. When something is surprising (an outlier, two metrics that disagree, a number far from what you expected), investigate it before moving on.
+2. **Freeze.** Stop the explore server. Make sure the notebook runs top to bottom on its own (`uvx marimo@0.26.1 export html --sandbox workspace/notebook.py -o /tmp/{{QUESTION_ID}}-check.html` must exit 0), ends with a markdown **Summary** cell (the answer and its evidence, then **Open questions**), and writes its key numbers and figures to `HERMETIC_OUT`. Commit.
+3. **Run.** Run `hermetic run`. It runs the committed notebook and records the result in `.hermetic/runs/{{QUESTION_ID}}/<run>/`. Commit that folder with the run reference in the commit message. If the run failed, commit the failed run folder too, fix the notebook, commit, and run again.
+4. **Finish.** When a run succeeds, run `hermetic finish`: it checks that everything is committed and the latest run matches the notebook, and commits the handover. Then send the final report: the run reference, the key numbers, and whether they match what you saw while exploring. Then stop. The human reviews the run and either merges your branch or resumes this session with more to do; then continue from step 1 and finish again.
 
 ## Rules
 
 - Don't wait for answers. If the question is ambiguous, pick the most reasonable reading, note it in the notebook, and continue. Stop and report only if you truly cannot proceed (ClickHouse unreachable, credentials failing, a source table missing).
 - Only numbers from a run may be cited, always with the run reference (e.g. `{{QUESTION_ID}}/r7f3a2`).
-- If this workspace has parents, read their `CLAUDE.md` and their runs in `.hermetic/runs/<parent>/` before exploring.
-- In `.hermetic/`, read only your own workspace (`.hermetic/workspaces/{{QUESTION_ID}}/`), your runs (`.hermetic/runs/{{QUESTION_ID}}/`) and those of your parents. Never look at other workspaces or runs.
+- Stay in your worktree: don't read files outside it, and don't look up other questions or runs in git history (`git show`, `git log -p` on other branches or on `.hermetic/`). What you need from earlier work is in the project's `CLAUDE.md`.
 - Before you raise a question (an assumption to note, or an **Open question** in the Summary), check whether the earlier findings named in the project's `CLAUDE.md` answer it. Raise it only if they don't; otherwise cite them.
 - Keep the code of every cell hidden (markdown, SQL and Python): `ctx.create_cell` hides it by default, so never pass `hide_code=False`.
 - Never modify anything in `.hermetic/runs/`. Never use `--force`.

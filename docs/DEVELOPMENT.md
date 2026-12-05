@@ -39,11 +39,12 @@ Without `HERMETIC_CLICKHOUSE_USER` the end-to-end tests are skipped.
 ## Manual check: `hermetic agent` and `hermetic explore` (SPEC §9.9)
 
 These need Claude Code and a live marimo server, so they are checked by hand. Use a throwaway
-repo and the ClickHouse variables above.
+repo and the ClickHouse variables above. Keep it out of `/tmp`: there Claude Code loads
+neither the repo's `CLAUDE.md` nor nested ones (seen 2026-12-05).
 
 ```bash
-mkdir /tmp/h && cd /tmp/h && git init -q && git commit -q --allow-empty -m init
-hermetic init && git add -A && git commit -qm "hermetic init"
+mkdir ~/h-check && cd ~/h-check
+hermetic init && git add -A && git commit -qm "hermetic init"    # init runs git init
 echo "Use system.numbers." | hermetic new "Count the rows up to 1000"   # Q0001
 ```
 
@@ -67,10 +68,13 @@ folder, and it refuses to start without a terminal to ask in.
 1. `hermetic agent Q0001` (from the repo root) opens Claude Code; its first turn is
    "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin."
 2. `.claude/worktrees/q0001` exists on branch `worktree-q0001`; the session appears as
-   `q0001` on claude.ai with Remote Control on; `echo $HERMETIC_QUESTION` in the session's
-   shell prints `Q0001`.
-3. Quit Claude Code. `hermetic agent Q0001` now fails with "worktree for Q0001 already exists,
+   `Q0001 · Count the rows up to 1000` on claude.ai with Remote Control on;
+   `echo $HERMETIC_QUESTION` in the session's shell prints `Q0001`.
+3. The agent's view: in the session, `ls -A` shows the repo, `workspace` and a `.hermetic/`
+   that contains only `workspaces/Q0001`; `ls workspace/` shows `CLAUDE.md` and
+   `notebook.py`; `hermetic new x <<< y` is refused with the message for the agent.
+4. Quit Claude Code. `hermetic agent Q0001` now fails with "worktree for Q0001 already exists,
    use --resume".
-4. `hermetic agent Q0001 --resume` continues the same conversation, still named `q0001`.
-5. `hermetic agent Q0002 --resume` (no worktree) fails with "no worktree for Q0002, run
+5. `hermetic agent Q0001 --resume` continues the same conversation, with the same name.
+6. `hermetic agent Q0002 --resume` (no worktree) fails with "no worktree for Q0002, run
    without --resume".

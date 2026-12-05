@@ -39,12 +39,16 @@ def test_new_creates_and_commits_workspaces(initialised: Path):
 
     assert new(initialised, ["q0001"], "Second", "c") == "Q0002"
     second = (initialised / ".hermetic/workspaces/Q0002/CLAUDE.md").read_text()
-    assert "# Question: Second\n\nThis question is derived from the work on Q0001: " in second
-    assert second.endswith("first.\n\nc\n")
+    assert second.endswith(
+        "# Question: Second\n\nThis question is derived from the work on Q0001.\n\nc\n"
+    )
     assert new(initialised, ["Q0001", "Q0002", "Q0001"], "Third", "c") == "Q0003"
     third = (initialised / ".hermetic/workspaces/Q0003/CLAUDE.md").read_text()
-    assert "derived from the work on Q0001 and Q0002: " in third
-    assert "on Q0001, Q0002 and Q0003: " in parents_note(["Q0001", "Q0002", "Q0003"])
+    assert "derived from the work on Q0001 and Q0002.\n" in third
+    assert parents_note(["Q0001", "Q0002", "Q0003"]) == (
+        "This question is derived from the work on Q0001, Q0002 and Q0003.\n\n"
+    )
+    assert "worktree-q0003" in third and "{{" not in third
 
 
 @pytest.mark.parametrize(

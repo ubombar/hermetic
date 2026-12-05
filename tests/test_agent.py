@@ -76,8 +76,11 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
         "-w|q0001|-n|Q0001 · q|--rc|--|"
         "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.|"
     )
-    (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
+    worktree = initialised / ".claude/worktrees/q0001"
+    assert (worktree / "workspace/notebook.py").is_file()
+    (worktree / "workspace").unlink()
     resumed = agent_cli("Q0001", "--resume")
+    assert (worktree / "workspace").is_symlink()  # --resume restores the link
     assert f"cwd={initialised}/.claude/worktrees/q0001\n" in resumed.stdout
     assert resumed.stdout.endswith("--continue|--rc|")
     refused = agent_cli("Q0001")
@@ -131,3 +134,66 @@ def test_default_session_name_with_edited_template(initialised: Path):
     sh(initialised, "git", "commit", "-qam", "custom template")
     new(initialised, [], "Title", "c")
     assert plan(initialised, "Q0001", False, CH).argv[4] == "Q0001 · New Session"
+
+
+def two_workspaces_with_a_run(repo: Path) -> None:
+    from conftest import commit_all
+
+    new(repo, [], "first", "c")
+    new(repo, [], "second", "c")
+    run = repo / ".hermetic/runs/Q0001/r0001"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text("{}\n")
+    commit_all(repo, "a run of Q0001")
+
+
+def test_prepare_shows_only_the_own_workspace(initialised: Path):
+    """SPEC 3.3: sparse worktree without .hermetic/ except the workspace's own, plus the link."""
+    from conftest import sh
+
+    from hermetic.agent import prepare
+
+    two_workspaces_with_a_run(initialised)
+    worktree = initialised / ".claude/worktrees/q0002"
+    prepare(initialised, "Q0002", worktree)
+    assert sorted(p.name for p in (worktree / ".hermetic").iterdir()) == ["workspaces"]
+    assert [p.name for p in (worktree / ".hermetic/workspaces").iterdir()] == ["Q0002"]
+    assert (worktree / ".gitignore").is_file()
+    link = worktree / "workspace"
+    assert link.is_symlink() and str(link.readlink()) == ".hermetic/workspaces/Q0002"
+    assert (link / "notebook.py").read_text().count('"Q0002"') == 1
+    assert sh(worktree, "git", "status", "--porcelain") == ""
+    assert sh(worktree, "git", "branch", "--show-current") == "worktree-q0002\n"
+    assert sh(initialised, "git", "status", "--porcelain") == ""
+    assert (initialised / ".hermetic/workspaces/Q0001").is_dir()  # main checkout untouched
+
+    # The agent commits through the link and its runs; the link itself is never committed.
+    with (link / "notebook.py").open("a") as handle:
+        handle.write("# edited\n")
+    (worktree / ".hermetic/runs/Q0002/r0002").mkdir(parents=True)
+    (worktree / ".hermetic/runs/Q0002/r0002/run.json").write_text("{}\n")
+    sh(worktree, "git", "add", "-A")
+    sh(worktree, "git", "commit", "-q", "-m", "work")
+    changed = sh(worktree, "git", "show", "--name-only", "--format=", "HEAD").split()
+    assert changed == [
+        ".hermetic/runs/Q0002/r0002/run.json",
+        ".hermetic/workspaces/Q0002/notebook.py",
+    ]
+    sh(initialised, "git", "merge", "-q", "--no-edit", "worktree-q0002")
+    assert "# edited" in (initialised / ".hermetic/workspaces/Q0002/notebook.py").read_text()
+    assert not (initialised / "workspace").exists()
+
+
+def test_agent_refuses_repo_with_own_workspace_folder_or_stale_branch(initialised: Path):
+    from conftest import commit_all, sh
+
+    new(initialised, [], "q", "c")
+    sh(initialised, "git", "branch", "worktree-q0001")
+    with pytest.raises(HermeticError, match="branch worktree-q0001 already exists"):
+        plan(initialised, "Q0001", False, CH)
+    sh(initialised, "git", "branch", "-D", "worktree-q0001")
+    (initialised / "workspace").mkdir()
+    (initialised / "workspace/data.txt").write_text("x")
+    commit_all(initialised, "own workspace folder")
+    with pytest.raises(HermeticError, match="has its own workspace/"):
+        plan(initialised, "Q0001", False, CH)
