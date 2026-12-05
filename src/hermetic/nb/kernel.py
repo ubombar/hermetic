@@ -13,6 +13,13 @@ Verified with marimo 0.26.1 (DECISIONS 2026-12-05, "nb foundation"):
 - If the client disconnects, marimo interrupts the kernel: the running cell ends with status
   `interrupted`. `execute(..., timeout=...)` relies on this.
 - `pair list` without `--url` may not find the server; always pass the URL from the lock.
+- The call's JSON `output` is the value of the script's last expression, rendered by marimo
+  (e.g. `text/html` `<pre>42</pre>`), or null: `Execution.output` (`nb eval`).
+- Every output and console entry carries the time it was produced; a cell's latest one is
+  `CellState.ran_at`, so the cells that ran during a call are those with `ran_at` after its
+  start (`also ran`).
+- If hermetic itself is stopped (Ctrl-C) during a call, the `uvx` process group is stopped as on
+  timeout, so the cell is interrupted too, and the exception is re-raised.
 """
 
 import contextlib
@@ -31,6 +38,12 @@ MARKER = "@@hermetic@@"
 
 
 @dataclass(frozen=True)
+class Output:
+    mimetype: str
+    data: str
+
+
+@dataclass(frozen=True)
 class Execution:
     """The result of one `pair execute` call."""
 
@@ -39,12 +52,7 @@ class Execution:
     stdout: str  # the kernel's stdout during the call, without MARKER lines
     stderr: str
     payload: Any = None  # the JSON a script printed after MARKER (the last one), or None
-
-
-@dataclass(frozen=True)
-class Output:
-    mimetype: str
-    data: str
+    output: Output | None = None  # the value of the script's last expression, if any
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,7 @@ class CellState:
     errors: list[str]  # "kind: message"
     output: Output | None
     console: list[tuple[str, str]] = field(default_factory=list)  # (stdout|stderr, text)
+    ran_at: float | None = None  # time of its latest output or console entry (time.time())
 
 
 def literal(value: Any) -> str:
@@ -90,16 +99,24 @@ def execute(lock: Lock, script: str, timeout: float | None = None) -> Execution:
     try:
         out, err = proc.communicate(script, timeout=timeout)
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)
-        try:
-            proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate()
+        stop(proc)
         return Execution(False, True, "", "")
+    except BaseException:  # Ctrl-C or any other exit: don't leave the cell running
+        stop(proc)
+        raise
     return parse(out, err)
+
+
+def stop(proc: subprocess.Popen) -> None:
+    """Stop the process group of a `pair execute` client (SIGTERM, then SIGKILL after 10 s)."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
 
 
 def parse(out: str, err: str) -> Execution:
@@ -111,6 +128,10 @@ def parse(out: str, err: str) -> Execution:
         raise HermeticError(f"marimo pair execute failed: {detail}") from exc
     lines = (result.get("stdout") or "").splitlines(keepends=True)
     payload = None
+    raw = result.get("output")
+    output = None
+    if isinstance(raw, dict) and raw.get("data"):
+        output = Output(str(raw.get("mimetype") or "text/plain"), str(raw["data"]))
     kept = []
     for line in lines:
         if line.startswith(MARKER):
@@ -123,6 +144,7 @@ def parse(out: str, err: str) -> Execution:
         stdout="".join(kept),
         stderr=result.get("stderr") or "",
         payload=payload,
+        output=output,
     )
 
 
@@ -132,6 +154,10 @@ import marimo._code_mode as _cm
 
 def _plain(value):
     return getattr(value, "value", value)
+
+def _ran_at(cell):
+    _stamps = [_o.timestamp for _o in [cell.output, *cell.console_outputs] if _o is not None]
+    return max(_stamps) if _stamps else None
 
 async with _cm.get_context() as _ctx:
     _wanted = {ids}
@@ -154,6 +180,7 @@ async with _cm.get_context() as _ctx:
                 "mimetype": str(_out.mimetype), "data": str(_out.data)
             }},
             "console": [[str(_plain(_c.channel)), str(_c.data)] for _c in _cell.console_outputs],
+            "ran_at": _ran_at(_cell),
         }})
     print({marker!r} + _json.dumps(_cells))
 """
@@ -177,6 +204,7 @@ def read_cells(lock: Lock, ids: list[str] | None = None) -> list[CellState]:
             errors=c["errors"],
             output=None if c["output"] is None else Output(**c["output"]),
             console=[(channel, text) for channel, text in c["console"]],
+            ran_at=c.get("ran_at"),
         )
         for c in execution.payload
     ]

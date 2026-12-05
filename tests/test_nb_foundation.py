@@ -6,6 +6,8 @@ Samples are shaped like what marimo 0.26.1 returned in the verification of 2026-
 import html
 import json
 import os
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -67,12 +69,12 @@ def test_find_all_covers_main_checkout_and_worktrees(tmp_path: Path):
     assert [found.question for found in lock.find_all(tmp_path)] == ["Q0001", "Q0002"]
 
 
-def pair_result(stdout: str, success: bool = True, stderr: str = "") -> str:
+def pair_result(stdout: str, success: bool = True, stderr: str = "", output=None) -> str:
     return json.dumps(
         {
             "success": success,
             "outcome": "succeeded" if success else "failed",
-            "output": None,
+            "output": output,
             "stdout": stdout,
             "stderr": stderr,
             "notebook": {"id": "nb-1"},
@@ -89,6 +91,42 @@ def test_parse_extracts_payload_and_keeps_cell_stdout():
     assert not failed.succeeded and failed.stderr == "Traceback ..."
     with pytest.raises(HermeticError, match="pair execute failed: no notebook found"):
         kernel.parse("not json", "warning\nno notebook found")
+
+
+def test_parse_keeps_the_last_expression_output():
+    """SPEC 3.4 (`nb eval`): the value of the script's last expression, as marimo renders it."""
+    value = {"mimetype": "text/html", "data": "<pre class='text-xs'>42</pre>"}
+    assert kernel.parse(pair_result("", output=value), "").output == Output(**value)
+    assert kernel.parse(pair_result(""), "").output is None
+
+
+def test_execute_stops_the_client_when_interrupted(tmp_path: Path, monkeypatch):
+    """SPEC 3.4: when the command itself is stopped (Ctrl-C), the `pair execute` client's
+    process group is stopped too (so marimo interrupts the cell), and the exception goes on."""
+    pidfile = tmp_path / "pid"
+    monkeypatch.setattr(
+        kernel, "MARIMO", ["sh", "-c", f"sleep 60 & echo $! > {pidfile}; wait", "sh"]
+    )
+
+    class Interrupted(subprocess.Popen):
+        def communicate(self, input=None, timeout=None):
+            if input is None:  # the cleanup's call
+                return super().communicate(timeout=timeout)
+            for _ in range(100):
+                if pidfile.exists() and pidfile.read_text().strip():
+                    break
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(kernel.subprocess, "Popen", Interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        kernel.execute(sample_lock(1), "1")
+    child = int(pidfile.read_text())
+    for _ in range(100):
+        if not lock.alive(child):
+            break
+        time.sleep(0.05)
+    assert not lock.alive(child)
 
 
 def marimo_table(rows: list[dict], total: int) -> str:
