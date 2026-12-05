@@ -202,7 +202,7 @@ Both the brief (`.hermetic/CLAUDE.md.template`) and the conventions are yours to
 
 ## Status
 
-hermetic is **alpha** (v0.8.0) and built for one researcher's daily work: a single machine,
+hermetic is **alpha** (v0.8.1) and built for one researcher's daily work: a single machine,
 ClickHouse as the data source, Claude Code as the agent. It is not yet:
 
 - cleaning up `scratch_*` and `run_*` databases,
