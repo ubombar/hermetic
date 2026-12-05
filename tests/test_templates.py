@@ -11,7 +11,7 @@ def test_render_replaces_known_placeholders_once():
 
 def test_claude_md_template_has_placeholders():
     text = templates.claude_md_template()
-    for name in ("QUESTION_ID", "PARENTS", "QUESTION"):
+    for name in ("QUESTION_ID", "QUESTION_TITLE", "PARENTS", "QUESTION_CONTENT"):
         assert "{{" + name + "}}" in text
 
 

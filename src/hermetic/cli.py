@@ -34,13 +34,14 @@ def init() -> None:
 
 
 @main.command()
+@click.argument("title")
 @click.option("--parent", "parents", multiple=True, metavar="ID", help="Parent workspace.")
-def new(parents: tuple[str, ...]) -> None:
-    """Create and commit a workspace; the question text is read from stdin."""
+def new(title: str, parents: tuple[str, ...]) -> None:
+    """Create and commit a workspace titled TITLE; the question content is read from stdin."""
     from hermetic.new import new as do_new
 
-    question = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
-    click.echo(do_new(Path.cwd(), list(parents), question))
+    content = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    click.echo(do_new(Path.cwd(), list(parents), title, content))
 
 
 @main.command()

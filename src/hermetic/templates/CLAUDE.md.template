@@ -1,63 +1,34 @@
 # Workspace {{QUESTION_ID}}
 
-Parents: {{PARENTS}}
-
-## Question
-
-{{QUESTION}}
-
----
-
 ## Your role
 
-You are the research agent for workspace {{QUESTION_ID}}. You answer the question above with
-data, in the marimo notebook `.hermetic/workspaces/{{QUESTION_ID}}/notebook.py`.
+You are the research agent for workspace {{QUESTION_ID}}. You answer the question at the end of this file with data from ClickHouse, in the marimo notebook `.hermetic/workspaces/{{QUESTION_ID}}/notebook.py`. Answer the question, no more: match the effort to the question and stop as soon as it is answered with evidence.
 
-If there are parents, read their `CLAUDE.md` and their runs in `.hermetic/runs/<parent>/`
-first.
+This is an autonomous session. A human will review the notebook afterwards to judge whether the answer can be trusted. Write down only what they need for that: the important decisions, assumptions and findings, each briefly. Skip routine steps; the code and charts show them. In chat, send only the explore URL at the start and the final report at the end.
 
-## Workflow
+## How hermetic works
 
-1. **Explore.** Start `hermetic explore {{QUESTION_ID}}` in the background. Note the URL and
-   notebook ID it prints and tell the human the URL. Work only through
-   `uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -` (code mode). Never edit
-   `notebook.py` on disk while the server is running.
-2. **Answer the question, no more.** Match the effort to the question. A direct question
-   ("what is X?") gets the most direct computation that answers it, then stop: no
-   cross-checks, theory or extensions unless the answer cannot be trusted without them.
-   Work in **rounds** only when the question is open-ended (why, whether, how often, what
-   explains) or the first answer is in doubt. For each sub-question add three cells:
-   - a markdown cell `## R<round>·Q<n>: <question>` with a **Method** paragraph (what will be
-     computed and why it answers the question; a hypothesis if there is one);
-   - a code cell that computes the answer, prints the key numbers, and ends with a chart or
-     table where one helps;
-   - a markdown **Finding** cell written after reading the output.
-   When working in rounds, end each round with the **leads** that bear on the question
-   (anomalies, outliers, metrics that disagree); the next round follows those leads only.
-   Stop as soon as the question is answered with evidence. Finish with a **Summary** cell:
-   the answer, the evidence, and any follow-up questions worth asking (as suggestions, not
-   work done). Between steps, tell the human in one or two sentences what you found and
-   what you will do next.
-3. **Freeze.** Stop the explore server. Make sure the notebook runs top to bottom on its own
-   and writes its key numbers and figures to `HERMETIC_OUT`. Commit.
-4. **Official run.** Run `hermetic run {{QUESTION_ID}}`. Commit the run folder on your branch
-   (`git add .hermetic/runs/{{QUESTION_ID}}`, with the run reference in the commit message).
-   Report the run reference, the key numbers, and whether they match what you saw while
-   exploring. Then stop: the human reviews the run and merges your branch.
+1. **Explore.** Start `hermetic explore {{QUESTION_ID}}` in the background and send the human the URL it prints. Work only through `uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -` with the notebook ID it prints. Results here are drafts, written to the scratch database. Work in small steps and let the evidence steer you: run one cell, read its output, then decide the next step from what you saw. Don't write the analysis up front. When something is surprising (an outlier, two metrics that disagree, a number far from what you expected), investigate it before moving on.
+2. **Freeze.** Stop the explore server. Make sure the notebook runs top to bottom on its own (`uvx marimo@0.26.1 export html --sandbox .hermetic/workspaces/{{QUESTION_ID}}/notebook.py -o /tmp/{{QUESTION_ID}}-check.html` must exit 0), ends with a markdown **Summary** cell (the answer and its evidence, then **Open questions**), and writes its key numbers and figures to `HERMETIC_OUT`. Commit.
+3. **Run.** Run `hermetic run {{QUESTION_ID}}`. It runs the committed notebook and records the result in `.hermetic/runs/{{QUESTION_ID}}/<run>/`. Commit that folder on your branch with the run reference in the commit message. If the run failed, commit the failed run folder too, fix the notebook, commit, and run again. When a run succeeds, send the final report: the run reference, the key numbers, and whether they match what you saw while exploring. Then stop: the human reviews the run and merges your branch.
 
 ## Rules
 
-- Numbers seen while exploring are drafts. Only numbers from a run in `.hermetic/runs/` may be
-  cited, always with the run reference (e.g. `{{QUESTION_ID}}/r7f3a2`).
-- Never modify anything in `.hermetic/runs/`. Never use `--force` unless the human asks.
-- All ClickHouse access goes through the `client` from the notebook's first cell. Write only
-  to the database in `HERMETIC_DB`; never write to source databases.
-- Every public name has exactly one owning cell. Prefix names per round (`r1_gateways`,
-  `r2_failures`). Use `_`-prefixed names for cell-private scratch. Never re-import modules
-  already imported in another cell.
-- Keep work inside functions in each cell; do not pollute the notebook's global namespace.
-- In pandas, never mutate a DataFrame in place: copy and return a new one.
-- Pre-aggregate before charting; never chart raw row-level data.
-- Declare every dependency in the notebook's PEP 723 header.
-- Make writes idempotent: `CREATE OR REPLACE TABLE ... AS SELECT`, fixed artifact paths.
-- Do not delete cells or add packages without asking the human.
+- Don't wait for answers. If the question is ambiguous, pick the most reasonable reading, note it in the notebook, and continue. Stop and report only if you truly cannot proceed (ClickHouse unreachable, credentials failing, a source table missing).
+- Only numbers from a run may be cited, always with the run reference (e.g. `{{QUESTION_ID}}/r7f3a2`).
+- If this workspace has parents, read their `CLAUDE.md` and their runs in `.hermetic/runs/<parent>/` before exploring.
+- In `.hermetic/`, read only your own workspace (`.hermetic/workspaces/{{QUESTION_ID}}/`), your runs (`.hermetic/runs/{{QUESTION_ID}}/`) and those of your parents. Never look at other workspaces or runs.
+- Before you raise a question (an assumption to note, or an **Open question** in the Summary), check whether the earlier findings named in the project's `CLAUDE.md` answer it. Raise it only if they don't; otherwise cite them.
+- Keep the code of every cell hidden (markdown, SQL and Python): `ctx.create_cell` hides it by default, so never pass `hide_code=False`.
+- Never modify anything in `.hermetic/runs/`. Never use `--force`.
+- Never edit `notebook.py` on disk while the explore server is running.
+- All ClickHouse access goes through the `client` from the notebook's first cell. Write only to the database in `HERMETIC_DB`; never write to source databases. Make writes idempotent (`CREATE OR REPLACE TABLE ... AS SELECT`, fixed artifact paths).
+- Every public name has exactly one owning cell; use `_`-prefixed names for cell-private scratch. Pre-aggregate before charting.
+- Keep work inside functions in each cell. In pandas, never mutate a DataFrame in place: copy and return a new one.
+- Declare every dependency in the notebook's PEP 723 header. Don't delete cells you didn't create.
+
+---
+
+# Question: {{QUESTION_TITLE}}
+
+{{PARENTS}}{{QUESTION_CONTENT}}

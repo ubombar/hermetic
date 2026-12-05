@@ -44,7 +44,7 @@ repo and the ClickHouse variables above.
 ```bash
 mkdir /tmp/h && cd /tmp/h && git init -q && git commit -q --allow-empty -m init
 hermetic init && git add -A && git commit -qm "hermetic init"
-echo "# Count the rows of system.numbers up to 1000" | hermetic new        # Q0001
+echo "Use system.numbers." | hermetic new "Count the rows up to 1000"   # Q0001
 ```
 
 `hermetic explore`, from the repo root (or a worktree):

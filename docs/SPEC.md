@@ -23,7 +23,7 @@ Those are conventions of the user and live outside `.hermetic/`. hermetic never 
 
 ### Workflow it supports
 
-1. `hermetic new` creates a workspace from a question given on stdin.
+1. `hermetic new` creates a workspace from a question title and its content (stdin).
 2. `hermetic agent` starts a Claude Code session in the workspace's worktree.
 3. The agent calls `hermetic explore` and works live in the marimo notebook (scratch
    database, nothing official).
@@ -43,7 +43,7 @@ hermetic is used inside an existing git repository (the "research repo").
 │   ├── CLAUDE.md.template           # created by `hermetic init`, user may edit it
 │   ├── workspaces/
 │   │   └── Q0001/
-│   │       ├── CLAUDE.md            # rendered from the template + stdin
+│   │       ├── CLAUDE.md            # rendered from the template, title + stdin
 │   │       └── notebook.py          # marimo notebook (generated with the connection helper)
 │   └── runs/
 │       └── Q0001/
@@ -91,21 +91,24 @@ Initialises the research repo.
 5. Append `.claude/worktrees/` and `__marimo__/` to `.gitignore` if not already present.
 6. Do not commit. Print: "Initialised. Review and commit .hermetic/ and .gitignore."
 
-### 3.2 `hermetic new [--parent Q0003]... < stdin`
+### 3.2 `hermetic new TITLE [--parent Q0003]... < stdin`
 
-Creates a workspace.
+Creates a workspace (changed 2026-12-05 at the researcher's request: the title is a required
+argument, the content is required).
 
+- `TITLE` (required) is the question title: one non-empty line.
 - `--parent` may be given multiple times.
-- The question text comes from stdin, typically a heredoc:
+- The question content comes from stdin, typically a heredoc:
 ```bash
-hermetic new --parent Q0003 --parent Q0007 <<EOF
-# How often do paths change per pair?
+hermetic new "How often do paths change per pair?" --parent Q0003 --parent Q0007 <<EOF
 We saw unusual instability in Q0003 for pairs crossing AS3215...
 EOF
 ```
-- If stdin is a TTY (nothing piped), the question text is empty.
+- If stdin is a TTY (nothing piped) or the content is only whitespace, fail ("the question
+  content is empty").
 
 Steps:
+0. Fail if the title or content is invalid (above).
 1. Fail if not initialised.
 2. Fail if `git status --porcelain` is not empty ("commit or stash your changes first").
 3. Fail if run from inside a `.claude/worktrees/` checkout (IDs must be assigned on main).
@@ -113,7 +116,10 @@ Steps:
 5. Assign the next ID.
 6. Create `.hermetic/workspaces/<ID>/`:
    - `CLAUDE.md`: render `.hermetic/CLAUDE.md.template` by replacing `{{QUESTION_ID}}`,
-     `{{PARENTS}}` (comma-separated IDs, or `none`) and `{{QUESTION}}` (stdin text, verbatim).
+     `{{QUESTION_TITLE}}` (the title, trimmed), `{{QUESTION_CONTENT}}` (stdin text without
+     leading and trailing blank lines) and `{{PARENTS}}`: without parents, nothing; otherwise
+     the sentence "This question is derived from the work on Q0003 and Q0007: read their
+     `CLAUDE.md` and their runs in `.hermetic/runs/` first." followed by a blank line.
    - `notebook.py`: the default notebook (§6.2) with `{{QUESTION_ID}}` replaced.
 7. `git add` the workspace folder and commit with message `hermetic: new workspace <ID>`.
 8. Print the ID.
@@ -145,8 +151,8 @@ claude --continue --rc
 Session name (`-n`, changed 2026-12-05 at the researcher's request; the worktree is still
 `-w <id>`). It always starts with the ID:
 - `--name <name>` gives `<ID> · <name>` (or `<name>` as given if it already starts with the ID);
-- otherwise, best effort, the question's heading: if the first line under `## Question` in the
-  workspace `CLAUDE.md` is a `#` heading, `<ID> · <heading>`, shortened to 60 characters;
+- otherwise, best effort, the question title: the text after the first `# Question:` line in
+  the workspace `CLAUDE.md`, `<ID> · <title>`, shortened to 60 characters;
 - otherwise `<ID> · New Session`.
 
 `--name` is an error with `--resume`, which keeps the session's name.
@@ -377,10 +383,11 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
 1. `hermetic init` creates the layout and `.gitignore` lines; a second `init` fails.
 2. With a dirty tree, `hermetic new` fails.
 3. After committing, `hermetic new --parent ...` with an unknown parent fails;
-   `echo "# Test question" | hermetic new` creates `Q0001`, commits it, and `CLAUDE.md`
-   contains the question text and `Parents: none`.
-4. `echo "# Second" | hermetic new --parent Q0001` creates `Q0002` with `Parents: Q0001`;
-   a third workspace with two `--parent` flags renders both, comma-separated.
+   `echo "Count something." | hermetic new "Test question"` creates `Q0001`, commits it, and
+   `CLAUDE.md` ends with `# Question: Test question` and the content.
+4. `hermetic new Second` with no content fails; `echo c | hermetic new Second --parent Q0001`
+   creates `Q0002`, whose `CLAUDE.md` says it is derived from the work on Q0001; a third
+   workspace with two `--parent` flags names both.
 5. Replace Q0001's notebook with a test notebook that creates a source table in a `src`
    database (setup step), runs `CREATE OR REPLACE TABLE t AS SELECT ... FROM src.x`, writes
    `summary.csv` and `plot.png` to `HERMETIC_OUT`; commit.

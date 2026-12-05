@@ -12,11 +12,11 @@ CH = {"HERMETIC_CLICKHOUSE_USER": "u"}
 
 
 def test_agent_new_session_command(initialised: Path):
-    new(initialised, [], "q")
+    new(initialised, [], "q", "c")
     launch = plan(initialised / ".hermetic", "q0001", False, {"PATH": "/bin", **CH})
     assert launch.cwd == initialised
     assert launch.argv == [
-        "claude", "-w", "q0001", "-n", "Q0001 · New Session", "--rc", "--",
+        "claude", "-w", "q0001", "-n", "Q0001 · q", "--rc", "--",
         "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.",
     ]  # fmt: skip
     assert launch.env == {"PATH": "/bin", **CH, "HERMETIC_QUESTION": "Q0001"}
@@ -29,7 +29,7 @@ def test_agent_requires_committed_workspace(initialised: Path):
 
 
 def test_agent_existing_worktree_needs_resume(initialised: Path):
-    new(initialised, [], "q")
+    new(initialised, [], "q", "c")
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
     with pytest.raises(HermeticError, match="already exists, use --resume"):
         plan(initialised, "Q0001", False, CH)
@@ -50,7 +50,7 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
     import subprocess
     import sys
 
-    new(initialised, [], "q")
+    new(initialised, [], "q", "c")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     stub = bin_dir / "claude"
@@ -73,7 +73,7 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
     assert started.returncode == 0, started.stderr
     assert f"cwd={initialised}\n" in started.stdout and "q=Q0001\n" in started.stdout
     assert started.stdout.endswith(
-        "-w|q0001|-n|Q0001 · New Session|--rc|--|"
+        "-w|q0001|-n|Q0001 · q|--rc|--|"
         "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.|"
     )
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
@@ -87,7 +87,7 @@ def test_agent_execs_claude_in_place(initialised: Path, tmp_path: Path):
 
 def test_agent_requires_clickhouse_settings(initialised: Path):
     """Missing HERMETIC_CLICKHOUSE_* fails before Claude starts, for new and --resume."""
-    new(initialised, [], "q")
+    new(initialised, [], "q", "c")
     with pytest.raises(HermeticError, match="HERMETIC_CLICKHOUSE_USER is not set"):
         plan(initialised, "Q0001", False, {})
     (initialised / ".claude/worktrees/q0001").mkdir(parents=True)
@@ -97,7 +97,7 @@ def test_agent_requires_clickhouse_settings(initialised: Path):
 
 def test_agent_name_sets_only_the_session_name(initialised: Path):
     """SPEC 3.3 --name: -n changes, the worktree (-w) stays the lowercase ID."""
-    new(initialised, [], "q")
+    new(initialised, [], "q", "c")
     launch = plan(initialised, "Q0001", False, CH, name="  100th prime  ")
     assert launch.argv[:6] == ["claude", "-w", "q0001", "-n", "Q0001 · 100th prime", "--rc"]
     launch = plan(initialised, "Q0001", False, CH, name="q0001 primes")
@@ -111,25 +111,23 @@ def test_agent_name_sets_only_the_session_name(initialised: Path):
 
 
 @pytest.mark.parametrize(
-    ("question", "expected"),
+    ("title", "expected"),
     [
-        ("# What is the 100th prime number?\n", "Q0001 · What is the 100th prime number?"),
-        ("\n\n## Prices vs. rates\nbody\n", "Q0001 · Prices vs. rates"),
-        ("A question without a heading\n", "Q0001 · New Session"),
-        ("", "Q0001 · New Session"),
-        ("# " + "x" * 80, "Q0001 · " + "x" * 59 + "…"),
+        ("What is the 100th prime number?", "Q0001 · What is the 100th prime number?"),
+        ("  Prices vs. rates  ", "Q0001 · Prices vs. rates"),
+        ("x" * 80, "Q0001 · " + "x" * 59 + "…"),
     ],
 )
-def test_default_session_name_from_question(initialised: Path, question: str, expected: str):
-    """SPEC 3.3: the default name starts with the ID, then the question's heading if any."""
-    new(initialised, [], question)
+def test_default_session_name_from_question(initialised: Path, title: str, expected: str):
+    """SPEC 3.3: the default name starts with the ID, then the question title."""
+    new(initialised, [], title, "# Question: not this one\n")
     assert plan(initialised, "Q0001", False, CH).argv[4] == expected
 
 
 def test_default_session_name_with_edited_template(initialised: Path):
     from conftest import sh
 
-    (initialised / ".hermetic/CLAUDE.md.template").write_text("{{QUESTION}}\n")
+    (initialised / ".hermetic/CLAUDE.md.template").write_text("{{QUESTION_TITLE}}\n")
     sh(initialised, "git", "commit", "-qam", "custom template")
-    new(initialised, [], "# Title\n")
+    new(initialised, [], "Title", "c")
     assert plan(initialised, "Q0001", False, CH).argv[4] == "Q0001 · New Session"

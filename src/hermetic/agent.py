@@ -31,16 +31,12 @@ def _check(name: str) -> str:
 
 
 def question_title(claude_md: str) -> str | None:
-    """Best effort: the question's `#` heading, i.e. the first line under `## Question`."""
-    lines = claude_md.splitlines()
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "## Question")
-    except StopIteration:
+    """Best effort: the text of the first `# Question: <title>` line."""
+    prefix = "# Question:"
+    line = next((ln for ln in claude_md.splitlines() if ln.startswith(prefix)), None)
+    if line is None:
         return None
-    first = next((line.strip() for line in lines[start + 1 :] if line.strip()), "")
-    if not first.startswith("#"):
-        return None
-    title = first.lstrip("#").strip()
+    title = line[len(prefix) :].strip()
     if len(title) > TITLE_LENGTH:
         title = title[: TITLE_LENGTH - 1].rstrip() + "…"
     return title or None

@@ -105,27 +105,32 @@ def test_definition_of_done(git_repo: Path, ch):
     assert second.returncode != 0 and "already initialised" in second.stderr
 
     # 2. With a dirty tree, new fails.
-    dirty = hermetic(repo, "new", stdin="# Test question\n")
+    dirty = hermetic(repo, "new", "Test question", stdin="Count something.\n")
     assert dirty.returncode != 0 and "commit or stash" in dirty.stderr
 
     # 3. Unknown parent fails; new creates Q0001, commits it, renders question and parents.
     commit_all(repo, "hermetic init")
-    unknown = hermetic(repo, "new", "--parent", "Q0009", stdin="# x\n")
+    unknown = hermetic(repo, "new", "x", "--parent", "Q0009", stdin="x\n")
     assert unknown.returncode != 0 and "Q0009" in unknown.stderr
-    created = hermetic(repo, "new", stdin="# Test question\n")
+    created = hermetic(repo, "new", "Test question", stdin="Count something.\n")
     assert created.returncode == 0, created.stderr
     assert created.stdout.strip() == "Q0001"
     claude_md = (repo / ".hermetic/workspaces/Q0001/CLAUDE.md").read_text()
-    assert "# Test question" in claude_md and "Parents: none" in claude_md
+    assert claude_md.endswith("# Question: Test question\n\nCount something.\n")
     assert sh(repo, "git", "status", "--porcelain") == ""
     assert "hermetic: new workspace Q0001" in sh(repo, "git", "log", "-1", "--format=%s")
 
     # 4. Parents render, comma-separated.
-    assert hermetic(repo, "new", "--parent", "Q0001", stdin="# Second\n").stdout.strip() == "Q0002"
-    assert "Parents: Q0001\n" in (repo / ".hermetic/workspaces/Q0002/CLAUDE.md").read_text()
-    third = hermetic(repo, "new", "--parent", "Q0001", "--parent", "Q0002", stdin="# Third\n")
+    empty = hermetic(repo, "new", "Second")
+    assert empty.returncode != 0 and "content is empty" in empty.stderr
+    second = hermetic(repo, "new", "Second", "--parent", "Q0001", stdin="c\n")
+    assert second.stdout.strip() == "Q0002"
+    q2 = (repo / ".hermetic/workspaces/Q0002/CLAUDE.md").read_text()
+    assert "derived from the work on Q0001:" in q2
+    third = hermetic(repo, "new", "Third", "--parent", "Q0001", "--parent", "Q0002", stdin="c\n")
     assert third.stdout.strip() == "Q0003"
-    assert "Parents: Q0001, Q0002\n" in (repo / ".hermetic/workspaces/Q0003/CLAUDE.md").read_text()
+    q3 = (repo / ".hermetic/workspaces/Q0003/CLAUDE.md").read_text()
+    assert "derived from the work on Q0001 and Q0002:" in q3
 
     # 5. Replace Q0001's notebook with the test notebook; commit.
     notebook = repo / ".hermetic/workspaces/Q0001/notebook.py"

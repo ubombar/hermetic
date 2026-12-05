@@ -37,7 +37,7 @@ Exploration stays fast and messy. Results stay honest.
 
 ## Highlights
 
-- 🧪 **One command per question.** `hermetic new` turns a question on stdin into a committed
+- 🧪 **One command per question.** `hermetic new` turns a question (title + content on stdin) into a committed
   workspace. `hermetic agent` starts a named Claude Code session in its own worktree, with
   Remote Control on.
 - 🔍 **Provenance from the database itself.** Every query is tagged with
@@ -60,7 +60,7 @@ Exploration stays fast and messy. Results stay honest.
 
 ```mermaid
 flowchart LR
-    Q["question<br/>(stdin)"] -->|hermetic new| W["workspace Q0001<br/>CLAUDE.md + notebook.py<br/>(committed)"]
+    Q["question<br/>(title + stdin)"] -->|hermetic new| W["workspace Q0001<br/>CLAUDE.md + notebook.py<br/>(committed)"]
     W -->|hermetic agent| A["Claude Code session<br/>worktree-q0001"]
     A -->|hermetic explore| E["live marimo notebook<br/>scratch_q0001"]
     E -->|agent commits| C["committed notebook"]
@@ -92,8 +92,8 @@ Then, in any git repository with at least one commit:
 hermetic init                        # creates .hermetic/ and .gitignore lines
 git add -A && git commit -m "hermetic init"
 
-hermetic new <<'EOF'                 # prints Q0001 and commits the workspace
-# What is the 100th prime number?
+hermetic new "What is the 100th prime number?" <<'EOF'   # prints Q0001, commits it
+Count the primes in system.numbers; a sieve is fine.
 EOF
 
 hermetic agent Q0001                 # session "Q0001 · What is the 100th prime number?"
@@ -148,7 +148,7 @@ The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
 | Command | What it does |
 |---|---|
 | `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and ignore `.claude/worktrees/` and `__marimo__/`. Never commits. |
-| `hermetic new [--parent ID]… < question` | Create the next workspace from the question on stdin, render its `CLAUDE.md` and notebook, commit. |
+| `hermetic new TITLE [--parent ID]… < content` | Create the next workspace from the question title and its content on stdin (required), render its `CLAUDE.md` and notebook, commit. |
 | `hermetic agent ID [--name NAME]` | Start the workspace's Claude Code session in its own worktree, with Remote Control. |
 | `hermetic agent ID --resume` | Continue the same session later. |
 | `hermetic explore ID` | Run a live, headless marimo session on the notebook for the agent (scratch database). |
