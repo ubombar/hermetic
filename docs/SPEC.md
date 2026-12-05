@@ -197,23 +197,32 @@ inside its worktree, where the ID may be left out (§3.9). Runs in the foregroun
 in the background.
 
 1. Fail if `.hermetic/workspaces/<ID>/notebook.py` does not exist.
-2. `CREATE DATABASE IF NOT EXISTS scratch_<id>` on ClickHouse.
-3. Set the environment (§4) with `HERMETIC_RUN=explore`, `HERMETIC_DB=scratch_<id>`,
+2. Fail unless `SYSTEM FLUSH LOGS` is allowed and `system.query_log` is readable (the run
+   will need both; added 2026-12-05 after the first end-to-end test).
+3. `CREATE DATABASE IF NOT EXISTS scratch_<id>` on ClickHouse.
+4. Set the environment (§4) with `HERMETIC_RUN=explore`, `HERMETIC_DB=scratch_<id>`,
    `HERMETIC_OUT=<system temp dir>/hermetic/<ID>/explore` (outside the repo, so the tree
    stays clean; create it).
-4. Pick a free local port and start:
+5. Pick a free local port and start:
 ```bash
 uvx marimo@0.26.1 edit --sandbox --headless --port <port> .hermetic/workspaces/<ID>/notebook.py
 ```
    Parse the printed URL (contains `access_token`).
-5. Attach once with a websocket client so the notebook session is created (a headless server
+6. Attach once with a websocket client so the notebook session is created (a headless server
    has no session until something connects; the session then survives the disconnect).
    This uses a marimo-internal endpoint, which is why marimo is pinned. Implement it as a
    small Python function (`ws_attach`) in hermetic.
-6. Get the notebook ID from `uvx marimo@0.26.1 pair list`.
-7. Print: URL, notebook ID, scratch database, and a reminder of how to send code
-   (`uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`).
-8. Keep running until interrupted; on exit, stop the marimo server.
+7. Get the notebook ID from `uvx marimo@0.26.1 pair list`.
+8. Print: URL, notebook ID, scratch database, artifacts folder, server log, a reminder of how
+   to send code (`uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`), that every
+   change is saved to `notebook.py` right away, how to stop it, then `Ready.`.
+9. Keep running until interrupted; on exit, stop the marimo server.
+
+`hermetic explore [<ID>] --status` prints this repository's running server for the ID (URL,
+notebook ID, database, artifacts folder, PID) or `No explore server is running for <ID>.`.
+`hermetic explore [<ID>] --stop` sends SIGTERM to that server's `hermetic explore` process,
+waits up to 30 s for it to exit (it stops marimo's process group), and prints
+`Stopped. Notebook saved: <N> cells in <path>.`; it fails if no server is running.
 
 ### 3.5 `hermetic run [<ID>] [--force]`
 
@@ -225,7 +234,11 @@ may be left out (§3.9).
    unless `--force`, in which case record `forced: true` and the list of dirty paths.
 3. Record `commit` = `git rev-parse HEAD` and `question_commit` =
    `git log -1 --format=%H -- .hermetic/workspaces/<ID>`.
-4. Generate the run ID; create `.hermetic/runs/<ID>/<run>/artifacts/`.
+3a. Fail unless `SYSTEM FLUSH LOGS` is allowed and `system.query_log` is readable, before
+   anything is created (added 2026-12-05 after the first end-to-end test).
+4. Generate the run ID; create `.hermetic/runs/<ID>/<run>/artifacts/`, and write `run.json`
+   with `"status": "running"` at once, so a run killed half-way says so. hermetic's own
+   progress and any traceback go to `run.log` in the run folder.
 5. `CREATE DATABASE run_<id>_<run>` (e.g. `run_q0001_r7f3a2`).
 6. Delete the `__marimo__/` cache directory next to the notebook, so nothing cached from
    exploring is reused.
@@ -238,15 +251,21 @@ uvx marimo@0.26.1 export html --sandbox .hermetic/workspaces/<ID>/notebook.py \
    Capture stdout and stderr to `export.log`. Exit code 0 → `status: "success"`, otherwise
    `status: "failed"` (marimo returns non-zero if any cell errors; the HTML may still exist).
 8. `SYSTEM FLUSH LOGS`, then read `system.query_log` where
-   `log_comment = '<ID>/<run>'` (all query types, including exceptions).
+   `log_comment = '<ID>/<run>'` (all query types, including exceptions), from one minute
+   before the start to one minute after the end.
 9. Build `run.json` (§5):
    - `queries`: each query's text, type, start time, duration, read rows, exception if any.
    - `tables_read`: union of `tables` from the query log, excluding tables in the run database.
    - `tables_created`: tables in the run database (`system.tables`) with `count()` row counts.
    - `files`: sha256 of `report.html` and of every file under `artifacts/` (relative paths).
-10. Make the whole run folder read-only (`chmod -R a-w`).
-11. Print the run reference, the commit, and the status. Exit non-zero if the run failed.
-    Failed runs are kept, not deleted.
+   - `summary`: the contents of `artifacts/summary.json` if it is a JSON object, else `null`.
+   If any step from 5 on raises, the run is still recorded: `status: "failed"`,
+   `failed_stage` (the step, e.g. `reading the query log`), `error` (one line), the fields
+   gathered so far, and the traceback in `run.log`. A notebook that exits non-zero gives
+   `failed_stage: "running the notebook"`.
+10. Make the whole run folder read-only (`chmod -R a-w`), whatever the status.
+11. Print the run reference, the commit, and the status. Exit non-zero if the run failed,
+    naming the failed stage and error. Failed runs are kept, not deleted.
 
 ### 3.6 `hermetic open <ID> [--print]`
 
@@ -303,6 +322,22 @@ repository root is `.claude/worktrees/<id>`. There:
 This prevents mistakes, not a determined agent (it could leave the worktree or unset the
 variable); the template's rules cover the rest.
 
+### 3.10 `hermetic doctor`
+
+Added 2026-12-05 after the first end-to-end test: checks, before an agent is started, what it
+will need, and reports every result at once (`ok`, `FAIL`, or `skip` when an earlier check it
+depends on failed); exits non-zero if any check fails. Not available inside an agent's
+worktree.
+
+1. `repository`: inside a git repository with `.hermetic/`.
+2. `uv`: `uvx` on `PATH`. `marimo`: `uvx marimo@0.26.1 --version` reports 0.26.1 (fetches it
+   the first time). `claude`: on `PATH`.
+3. `clickhouse`: the `HERMETIC_CLICKHOUSE_*` settings connect and `SELECT 1` works.
+4. `query log flush`: `SYSTEM FLUSH LOGS` is allowed. `query log read`: `system.query_log` is
+   readable.
+5. `database write`: `CREATE DATABASE IF NOT EXISTS hermetic_doctor`, create, write and read a
+   `Memory` table `hermetic_doctor.probe`, then drop that table (the database is kept).
+
 ---
 
 ## 4. Notebook contract
@@ -349,6 +384,8 @@ calls (create database, flush logs, read query log, count rows).
   "run": "r7f3a2",
   "ref": "Q0001/r7f3a2",
   "status": "success",
+  "failed_stage": null,
+  "error": null,
   "exit_code": 0,
   "started_at": "2026-12-05T09:12:03Z",
   "finished_at": "2026-12-05T09:41:57Z",
@@ -378,15 +415,19 @@ calls (create database, flush logs, read query log, count rows).
       "exception": null
     }
   ],
+  "summary": {"pairs": 18234, "median_changes": 3},
   "files": {
     "report.html": "sha256:...",
-    "artifacts/summary.csv": "sha256:...",
+    "artifacts/summary.json": "sha256:...",
     "artifacts/dist.png": "sha256:..."
   }
 }
 ```
 
-Timestamps are UTC ISO 8601. `files` keys are paths relative to the run folder.
+Timestamps are UTC ISO 8601. `files` keys are paths relative to the run folder. `status` is
+`running` while the run is in progress (and stays so if it was killed), then `success` or
+`failed`; for a failed run `failed_stage` and `error` say where and why. `summary` is the
+notebook's `HERMETIC_OUT/summary.json` (one flat object of named numbers), or `null`.
 
 ---
 

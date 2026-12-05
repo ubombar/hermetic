@@ -49,6 +49,57 @@ def read_server(ws: str) -> dict | None:
         return None
 
 
+def alive(pid: int) -> bool:
+    if pid <= 0:  # os.kill(0, ...) would signal our own process group
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def running(ws: str) -> dict | None:
+    """The record of a live `hermetic explore <ID>` server, of any repository."""
+    record = read_server(ws)
+    if record is None or not alive(int(record.get("pid", 0))):
+        return None
+    return record
+
+
+def own_server(cwd: Path, ws: str) -> dict | None:
+    """The live explore server of <ID> if it belongs to this repository."""
+    record = running(ws)
+    if record is None or Path(record["git_common_dir"]) != git.common_dir(cwd):
+        return None
+    return record
+
+
+def cell_count(notebook: Path) -> int:
+    return sum(1 for line in notebook.read_text(encoding="utf-8").splitlines()
+               if line.startswith("@app.cell"))  # fmt: skip
+
+
+def stop_server(cwd: Path, ws: str, timeout: float = 30) -> tuple[int, Path]:
+    """Stop this repository's explore server of <ID>; the cells saved and the notebook path."""
+    ws = workspace_id(ws)
+    record = own_server(cwd, ws)
+    if record is None:
+        raise HermeticError(f"no explore server is running for {ws} in this repository")
+    pid = int(record["pid"])
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)  # explore stops marimo's process group and exits
+    deadline = time.monotonic() + timeout
+    while alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if alive(pid):
+        raise HermeticError(f"the explore server (pid {pid}) did not stop: kill -9 {pid}")
+    notebook = Path(record["notebook"])
+    return cell_count(notebook), notebook
+
+
 def remove_server(ws: str, pid: int) -> None:
     """Remove the record, unless another explore has replaced it since."""
     record = read_server(ws)
@@ -161,6 +212,7 @@ def explore(cwd: Path, ws: str, env: Mapping[str, str], echo: Callable[[str], No
 
     database = f"scratch_{ws.lower()}"
     client = clickhouse.Connection.from_env(env).client()
+    clickhouse.check_query_log(client)  # `hermetic run` needs it: say so before work starts
     clickhouse.create_database(client, database, if_not_exists=True)
 
     out = explore_out(ws)
@@ -217,7 +269,9 @@ def explore(cwd: Path, ws: str, env: Mapping[str, str], echo: Callable[[str], No
         echo(f"Artifacts:  {out}")
         echo(f"Server log: {log}")
         echo(f"Send code:  {' '.join(MARIMO)} pair execute --notebook {nb_id} --file -")
-        echo("Running until interrupted (Ctrl-C).")
+        echo(f"Saving:     every change is written to {repo.relative(notebook)} right away")
+        echo("Stop:       hermetic explore --stop (or Ctrl-C)")
+        echo("Ready.")
         proc.wait()
         if proc.returncode not in (0, None):
             raise HermeticError(f"marimo exited with code {proc.returncode}: see {log}")

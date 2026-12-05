@@ -8,6 +8,7 @@ import socket
 import stat
 import subprocess
 import time
+import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,8 +25,10 @@ class RunResult:
     ref: str
     commit: str
     status: str
-    exit_code: int
+    exit_code: int | None
     folder: Path
+    failed_stage: str | None
+    error: str | None
 
 
 def _utc(moment: datetime) -> str:
@@ -78,6 +81,20 @@ def _new_run_folder(repo: Repo, ws: str) -> tuple[str, Path]:
             return run, folder
 
 
+def read_summary(folder: Path) -> dict[str, Any] | None:
+    """`artifacts/summary.json` if it is a JSON object, else None (SPEC 5)."""
+    path = folder / "artifacts" / "summary.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _write(folder: Path, record: dict[str, Any]) -> None:
+    (folder / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
 def run(cwd: Path, ws: str, force: bool, env: Mapping[str, str]) -> RunResult:
     ws = workspace_id(ws)
     repo = Repo.find(cwd)
@@ -93,66 +110,111 @@ def run(cwd: Path, ws: str, force: bool, env: Mapping[str, str]) -> RunResult:
 
     connection = clickhouse.Connection.from_env(env)
     client = connection.client()
+    clickhouse.check_query_log(client)  # before the run folder exists: nothing is left behind
 
     run_id, folder = _new_run_folder(repo, ws)
     ref = f"{ws}/{run_id}"
     database = f"run_{ws.lower()}_{run_id}"
-    clickhouse.create_database(client, database)
-    shutil.rmtree(notebook.parent / "__marimo__", ignore_errors=True)
-
-    run_env = {
-        **env,
-        "HERMETIC_QUESTION": ws,
-        "HERMETIC_RUN": run_id,
-        "HERMETIC_DB": database,
-        "HERMETIC_OUT": str((folder / "artifacts").resolve()),
-    }
-    argv = [
-        *MARIMO,
-        "export",
-        "html",
-        "--sandbox",
-        repo.relative(notebook),
-        "-o",
-        repo.relative(folder / "report.html"),
-    ]
     started = datetime.now(UTC)
-    clock = time.monotonic()
-    with (folder / "export.log").open("wb") as log:
-        try:
-            exit_code = subprocess.run(
-                argv, cwd=repo.root, env=run_env, stdout=log, stderr=subprocess.STDOUT
-            ).returncode
-        except FileNotFoundError:
-            log.write(b"hermetic: uvx was not found on PATH\n")
-            exit_code = 127
-    duration = time.monotonic() - clock
-    finished = datetime.now(UTC)
-
-    clickhouse.flush_logs(client)
-    queries = clickhouse.query_log(client, ref, started)
-    record = {
+    record: dict[str, Any] = {
         "hermetic_version": __version__,
         "marimo_version": MARIMO_VERSION,
         "question": ws,
         "run": run_id,
         "ref": ref,
-        "status": "success" if exit_code == 0 else "failed",
-        "exit_code": exit_code,
+        "status": "running",
+        "failed_stage": None,
+        "error": None,
+        "exit_code": None,
         "started_at": _utc(started),
-        "finished_at": _utc(finished),
-        "duration_s": round(duration, 1),
+        "finished_at": None,
+        "duration_s": None,
         "host": socket.gethostname(),
         "commit": commit,
         "question_commit": question_commit,
         "forced": bool(dirty) and force,
         "dirty_paths": dirty,
         "clickhouse": connection.record(database),
-        "tables_read": tables_read(queries, database),
-        "tables_created": clickhouse.tables_with_rows(client, database),
-        "queries": [{k: v for k, v in q.items() if k != "tables"} for q in queries],
-        "files": hash_files(folder),
+        "tables_read": [],
+        "tables_created": [],
+        "queries": [],
+        "summary": None,
+        "files": {},
     }
-    (folder / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    _write(folder, record)  # a run killed half-way still says so
+    log = (folder / "run.log").open("w", encoding="utf-8")
+    clock = time.monotonic()
+    stage = "creating the run database"
+    interrupted: BaseException | None = None
+    try:
+        log.write(f"{_utc(datetime.now(UTC))} {stage}: {database}\n")
+        clickhouse.create_database(client, database)
+        shutil.rmtree(notebook.parent / "__marimo__", ignore_errors=True)
+        run_env = {
+            **env,
+            "HERMETIC_QUESTION": ws,
+            "HERMETIC_RUN": run_id,
+            "HERMETIC_DB": database,
+            "HERMETIC_OUT": str((folder / "artifacts").resolve()),
+        }
+        argv = [
+            *MARIMO,
+            "export",
+            "html",
+            "--sandbox",
+            repo.relative(notebook),
+            "-o",
+            repo.relative(folder / "report.html"),
+        ]
+        stage = "running the notebook"
+        log.write(f"{_utc(datetime.now(UTC))} {stage}: {' '.join(argv)}\n")
+        log.flush()
+        with (folder / "export.log").open("wb") as export_log:
+            try:
+                exit_code = subprocess.run(
+                    argv, cwd=repo.root, env=run_env, stdout=export_log, stderr=subprocess.STDOUT
+                ).returncode
+            except FileNotFoundError:
+                export_log.write(b"hermetic: uvx was not found on PATH\n")
+                exit_code = 127
+        record["exit_code"] = exit_code
+        if exit_code != 0:
+            record["failed_stage"] = stage
+            record["error"] = f"the notebook exited with code {exit_code}: see export.log"
+        stage = "reading the query log"
+        log.write(f"{_utc(datetime.now(UTC))} {stage}\n")
+        clickhouse.flush_logs(client)
+        queries = clickhouse.query_log(client, ref, started, datetime.now(UTC))
+        record["tables_read"] = tables_read(queries, database)
+        record["queries"] = [{k: v for k, v in q.items() if k != "tables"} for q in queries]
+        stage = "counting the created tables"
+        log.write(f"{_utc(datetime.now(UTC))} {stage}\n")
+        record["tables_created"] = clickhouse.tables_with_rows(client, database)
+        record["status"] = "success" if exit_code == 0 else "failed"
+    except BaseException as exc:  # anything once the run folder exists is recorded in it
+        record["status"] = "failed"
+        record["failed_stage"] = stage
+        record["error"] = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        log.write(f"{_utc(datetime.now(UTC))} failed while {stage}:\n{traceback.format_exc()}")
+        if not isinstance(exc, Exception):
+            interrupted = exc
+    finished = datetime.now(UTC)
+    log.write(f"{_utc(finished)} {record['status']}\n")
+    log.close()
+    record["finished_at"] = _utc(finished)
+    record["duration_s"] = round(time.monotonic() - clock, 1)
+    record["summary"] = read_summary(folder)
+    record["files"] = hash_files(folder)
+    _write(folder, record)
     make_read_only(folder)
-    return RunResult(ref, commit, record["status"], exit_code, folder)
+    if interrupted is not None:
+        raise interrupted
+    return RunResult(
+        ref,
+        commit,
+        record["status"],
+        record["exit_code"],
+        folder,
+        record["failed_stage"],
+        record["error"],
+    )

@@ -48,17 +48,24 @@ hermetic init && git add -A && git commit -qm "hermetic init"    # init runs git
 echo "Use system.numbers." | hermetic new "Count the rows up to 1000"   # Q0001
 ```
 
+`hermetic doctor`, from the repo root: every line is `ok` (on a server without query logging,
+`query log read` is `FAIL` and the command exits 1). It leaves the database `hermetic_doctor`
+behind, empty.
+
 `hermetic explore`, from the repo root (or a worktree):
 
 1. `hermetic explore Q0001` prints `URL`, `Notebook` (`nb-…`), `Database: scratch_q0001`, the
-   artifacts folder and the `pair execute` command, then keeps running.
+   artifacts folder, the `pair execute` command and `Ready.`, then keeps running.
 2. In another terminal: `uvx marimo@0.26.1 pair list` shows the notebook with that ID.
 3. If your marimo config has `auto_instantiate = false`, run the cells first (code mode `ctx.run_cell`). Then `echo 'print(client.command("SELECT currentDatabase()"))' | uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`
    prints `scratch_q0001`.
 4. `git status --porcelain` is empty (nothing written into the repo).
 5. `hermetic open Q0001` opens the same URL in the browser.
-6. Ctrl-C in the first terminal stops the server: `pair list` no longer shows it, and
-   `hermetic open Q0001` says no explore server is running.
+6. `hermetic explore Q0001 --status` prints the same URL, notebook ID and the PID.
+7. `hermetic explore Q0001 --stop` prints `Stopped. Notebook saved: 2 cells in …`; the first
+   terminal's command has exited, `pair list` no longer shows the notebook, no `marimo`
+   process is left (`pgrep -f marimo`), and `hermetic open Q0001` says no explore server is
+   running. Ctrl-C in the first terminal does the same.
 
 `hermetic agent`:
 

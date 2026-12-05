@@ -1,32 +1,11 @@
 """`hermetic open`: find the notebook the agent is exploring (SPEC 3.6)."""
 
-import os
 from pathlib import Path
 
 from hermetic import git
 from hermetic.errors import HermeticError
-from hermetic.explore import read_server
+from hermetic.explore import running
 from hermetic.repo import workspace_id
-
-
-def _alive(pid: int) -> bool:
-    if pid <= 0:  # os.kill(0, ...) would signal our own process group
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def running(ws: str) -> dict | None:
-    """The record of a live `hermetic explore <ID>` server, of any repository."""
-    record = read_server(ws)
-    if record is None or not _alive(int(record.get("pid", 0))):
-        return None
-    return record
 
 
 def find(cwd: Path, ws: str) -> dict:

@@ -78,11 +78,25 @@ def flush_logs(client: Client) -> None:
     command(client, "SYSTEM FLUSH LOGS")
 
 
+def check_query_log(client: Client) -> None:
+    """Fail unless SYSTEM FLUSH LOGS is allowed and system.query_log is readable (SPEC 3.5)."""
+    flush_logs(client)
+    try:
+        client.query("SELECT 1 FROM system.query_log LIMIT 1")
+    except ClickHouseError as exc:
+        raise HermeticError(
+            f"cannot read system.query_log ({_first_line(exc)}): hermetic records every run "
+            "from it, so enable query logging on the server and grant SELECT on it"
+        ) from exc
+
+
 def _iso(micros: int) -> str:
     return datetime.fromtimestamp(micros / 1_000_000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def query_log(client: Client, log_comment: str, since: datetime) -> list[dict[str, Any]]:
+def query_log(
+    client: Client, log_comment: str, since: datetime, until: datetime
+) -> list[dict[str, Any]]:
     """Rows of system.query_log tagged with `log_comment`, oldest first.
 
     A finished or failed query also has a QueryStart row; that row is dropped so each query
@@ -97,9 +111,14 @@ def query_log(client: Client, log_comment: str, since: datetime) -> list[dict[st
         WHERE log_comment = {comment:String}
           AND event_date >= toDate(toDateTime({since:UInt32})) - 1
           AND event_time >= toDateTime({since:UInt32}) - 60
+          AND event_time <= toDateTime({until:UInt32}) + 60
         ORDER BY event_time_microseconds, type
         """,
-        parameters={"comment": log_comment, "since": int(since.timestamp())},
+        parameters={
+            "comment": log_comment,
+            "since": int(since.timestamp()),
+            "until": int(until.timestamp()),
+        },
     )
     rows = [dict(zip(result.column_names, row, strict=True)) for row in result.result_rows]
     ended = {r["query_id"] for r in rows if r["type"] != "QueryStart"}

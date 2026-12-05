@@ -146,7 +146,13 @@ def test_definition_of_done(git_repo: Path, ch):
     assert result.returncode == 0, result.stdout + result.stderr
     folder = run_folder(repo, result)
     assert f"Commit: {commit}" in result.stdout and "Status: success" in result.stdout
-    for name in ("report.html", "export.log", "artifacts/summary.csv", "artifacts/plot.png"):
+    for name in (
+        "report.html",
+        "export.log",
+        "run.log",
+        "artifacts/summary.csv",
+        "artifacts/plot.png",
+    ):
         assert (folder / name).is_file(), name
     record = json.loads((folder / "run.json").read_text())
     run_id = folder.name
@@ -193,6 +199,8 @@ def test_definition_of_done(git_repo: Path, ch):
     failed_folder = run_folder(repo, failed)
     failed_record = json.loads((failed_folder / "run.json").read_text())
     assert failed_record["status"] == "failed" and failed_record["exit_code"] != 0
+    assert failed_record["failed_stage"] == "running the notebook"
+    assert "the run failed while running the notebook" in failed.stderr
     assert (failed_folder / "export.log").stat().st_size > 0
     errors = [q for q in failed_record["queries"] if q["exception"]]
     assert errors and "does_not_exist" in errors[0]["query"]

@@ -111,6 +111,35 @@ def init() -> None:
 
 
 @main.command()
+def doctor() -> None:
+    """Check that agents can work here: git, uv, marimo, claude, ClickHouse.
+
+    Checks the repository is initialised; uv, marimo and claude are available; and the
+    ClickHouse user can connect, run SYSTEM FLUSH LOGS, read system.query_log, and
+    create, write and read a table (in the database hermetic_doctor). Reports every
+    problem at once; exits non-zero if any check fails.
+    """
+    refuse_in_agent("doctor")
+    import logging
+
+    from hermetic.doctor import doctor as do_doctor
+
+    logging.getLogger("clickhouse_connect").setLevel(
+        logging.CRITICAL
+    )  # failures are reported below
+
+    checks = do_doctor(Path.cwd(), os.environ)
+    for check in checks:
+        mark = {True: "ok  ", False: "FAIL", None: "skip"}[check.ok]
+        click.echo(f"{mark}  {check.name:<16} {check.detail}")
+    failed = [c.name for c in checks if c.ok is False]
+    if failed:
+        click.echo(f"error: {len(failed)} check(s) failed: {', '.join(failed)}", err=True)
+        sys.exit(1)
+    click.echo("All checks passed.")
+
+
+@main.command()
 @click.argument("title")
 @click.option("--parent", "parents", multiple=True, metavar="ID", help="Parent workspace.")
 def new(title: str, parents: tuple[str, ...]) -> None:
@@ -149,13 +178,36 @@ def agent(ws: str, resume: bool, name: str | None) -> None:
 
 @main.command()
 @click.argument("ws", metavar="[ID]", required=False)
-def explore(ws: str | None) -> None:
+@click.option("--status", "show_status", is_flag=True, help="Print the running server, if any.")
+@click.option("--stop", is_flag=True, help="Stop the running server (the notebook is saved).")
+def explore(ws: str | None, show_status: bool, stop: bool) -> None:
     """Start a live marimo session on the notebook (until Ctrl-C).
 
     Prints the URL and the notebook ID to send code to. The agent runs it in the
     background; results are drafts in the scratch database.
     """
     ws = resolve("explore", ws)
+    if show_status and stop:
+        raise HermeticError("give --status or --stop, not both")
+    if show_status:
+        from hermetic.explore import explore_out, own_server
+
+        record = own_server(Path.cwd(), ws)
+        if record is None:
+            click.echo(f"No explore server is running for {ws}.")
+            return
+        click.echo(f"URL:        {record['url']}")
+        click.echo(f"Notebook:   {record['notebook_id']}")
+        click.echo(f"Database:   scratch_{ws.lower()}")
+        click.echo(f"Artifacts:  {explore_out(ws)}")
+        click.echo(f"PID:        {record['pid']}")
+        return
+    if stop:
+        from hermetic.explore import stop_server
+
+        cells, notebook = stop_server(Path.cwd(), ws)
+        click.echo(f"Stopped. Notebook saved: {cells} cells in {notebook}.")
+        return
     from hermetic.explore import explore as do_explore
 
     do_explore(Path.cwd(), ws, os.environ, lambda line: click.echo(line))
@@ -184,8 +236,14 @@ def open_(ws: str, print_only: bool) -> None:
 def run(ws: str | None, force: bool) -> None:
     """Run the committed notebook and record the run.
 
-    Writes report.html, the artifacts and run.json to .hermetic/runs/<ID>/<run>/
-    and makes the folder read-only. Refuses uncommitted changes unless --force.
+    Writes report.html, the artifacts, run.json, export.log and run.log to
+    .hermetic/runs/<ID>/<run>/ and makes the folder read-only. Refuses uncommitted
+    changes unless --force, and refuses to start when ClickHouse's query log is not
+    readable (see `hermetic doctor`).
+
+    A failed run is kept, read-only, with "status": "failed" and the stage and error in
+    run.json: commit its folder too. If the notebook failed, fix it, commit and run
+    again; if hermetic or the database failed, report it instead of rerunning.
     """
     ws = resolve("run", ws)
     from hermetic.run import run as do_run
@@ -196,8 +254,8 @@ def run(ws: str | None, force: bool) -> None:
     click.echo(f"Status: {result.status}")
     if result.status != "success":
         click.echo(
-            f"error: the notebook failed (exit {result.exit_code}): "
-            f"see {result.folder / 'export.log'}",
+            f"error: the run failed while {result.failed_stage}: {result.error} "
+            f"(see {result.folder / 'run.log'})",
             err=True,
         )
         sys.exit(1)

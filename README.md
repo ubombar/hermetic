@@ -97,6 +97,7 @@ Then, in your research folder (hermetic runs `git init` if it is not a git repos
 
 ```bash
 hermetic init                        # creates .hermetic/ and .gitignore lines, prints next steps
+hermetic doctor                      # checks uv, marimo, claude and ClickHouse access
 $EDITOR CLAUDE.md                    # describe your project and data: every agent reads it
 git add -A && git commit -m "hermetic init"
 
@@ -165,7 +166,9 @@ The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
 | `hermetic agent ID --resume` | Continue the same session later. |
 | `hermetic explore [ID]` | Run a live, headless marimo session on the notebook for the agent (scratch database). |
 | `hermetic open ID [--print]` | Open the notebook the agent is exploring in your browser. |
-| `hermetic run [ID] [--force]` | The official run: execute the committed notebook, record `run.json`, make the run read-only. |
+| `hermetic run [ID] [--force]` | The official run: execute the committed notebook, record `run.json`, make the run read-only. Checks the query log first; a run that fails is still recorded, with the stage and error. |
+| `hermetic doctor` | Check git, uv, marimo, claude and ClickHouse (login, query log, writing a database) before starting agents; reports every problem at once. |
+| `hermetic explore [ID] --status` / `--stop` | Show or stop the running explore server (the notebook is saved). |
 | `hermetic finish [ID]` | The agent hands over: checks everything is committed and the latest run matches the notebook, commits `hermetic: finish ID`. |
 | `hermetic help [COMMAND]` | The workflow overview, or one command's details. |
 

@@ -56,7 +56,7 @@ def test_finish_needs_a_successful_run_of_the_current_notebook(worktree: Path):
     with pytest.raises(HermeticError, match="has no run yet"):
         finish(worktree, "Q0001")
     add_run(worktree, "r0001", "2026-12-05T10:00:00Z", status="failed")
-    with pytest.raises(HermeticError, match="latest run Q0001/r0001 failed"):
+    with pytest.raises(HermeticError, match="latest run Q0001/r0001 did not succeed"):
         finish(worktree, "Q0001")
     add_run(worktree, "r0002", "2026-12-05T11:00:00Z", forced=True)
     with pytest.raises(HermeticError, match="was forced"):
@@ -77,5 +77,7 @@ def test_finish_refuses_while_exploring(worktree: Path):
     explore.write_server(
         "Q0001", {"pid": os.getpid(), "git_common_dir": str(git.common_dir(worktree))}
     )
-    with pytest.raises(HermeticError, match=f"still running: stop it \\(kill {os.getpid()}\\)"):
+    with pytest.raises(
+        HermeticError, match="still running: stop it with `hermetic explore --stop`"
+    ):
         finish(worktree, "Q0001")

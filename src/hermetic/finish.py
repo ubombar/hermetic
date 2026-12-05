@@ -6,7 +6,7 @@ from pathlib import Path
 
 from hermetic import git
 from hermetic.errors import HermeticError
-from hermetic.open import running
+from hermetic.explore import own_server
 from hermetic.repo import Repo, workspace_id
 
 
@@ -32,11 +32,11 @@ def finish(cwd: Path, ws: str) -> Finished:
     ws = workspace_id(ws)
     repo = Repo.find(cwd)
     repo.require_notebook(ws)
-    server = running(ws)
-    if server is not None and Path(server["git_common_dir"]) == git.common_dir(repo.root):
+    server = own_server(repo.root, ws)
+    if server is not None:
         raise HermeticError(
-            f"the explore server for {ws} is still running: stop it (kill {server['pid']}), "
-            "then run `hermetic finish` again"
+            f"the explore server for {ws} is still running: stop it with "
+            "`hermetic explore --stop`, then run `hermetic finish` again"
         )
     if git.dirty_paths(repo.root):
         raise HermeticError(
@@ -48,8 +48,10 @@ def finish(cwd: Path, ws: str) -> Finished:
         raise HermeticError(f"{ws} has no run yet: run `hermetic run`, commit it, then finish")
     ref = record.get("ref", "?")
     if record.get("status") != "success":
+        what = record.get("error") or f"status {record.get('status')!r}"
         raise HermeticError(
-            f"the latest run {ref} failed: fix the notebook, commit, `hermetic run` again"
+            f"the latest run {ref} did not succeed ({what}): if the notebook failed, fix it, "
+            "commit, `hermetic run` again; otherwise report the failure instead of finishing"
         )
     if record.get("forced"):
         raise HermeticError(
