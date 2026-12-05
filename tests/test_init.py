@@ -58,3 +58,21 @@ def test_add_ignores_appends_only_missing(tmp_path: Path):
     assert path.read_text() == expected
     add_ignores(path)
     assert path.read_text() == expected
+
+
+def test_init_writes_the_coordinator_skill(git_repo: Path):
+    """SPEC 3.1 step 4: the coordinator skill, only researcher-invoked."""
+    init(git_repo)
+    text = (git_repo / ".claude/skills/hermetic-coordinator/SKILL.md").read_text()
+    assert text.startswith("---\nname: hermetic-coordinator\n")
+    assert "disable-model-invocation: true" in text
+    assert "{{QUESTION_ID}}" in text  # copied as is, not rendered
+
+
+def test_init_keeps_an_existing_coordinator_skill(git_repo: Path):
+    """SPEC 3.1 step 4: an existing skill is left alone."""
+    skill = git_repo / ".claude/skills/hermetic-coordinator/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("mine\n")
+    init(git_repo)
+    assert skill.read_text() == "mine\n"

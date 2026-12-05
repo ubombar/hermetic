@@ -57,6 +57,7 @@ hermetic is used inside an existing git repository (the "research repo").
 │               ├── run.json         # manifest (§5)
 │               ├── export.log       # stdout/stderr of the export
 │               └── artifacts/       # anything the notebook wrote: csv, png, parquet, md, …
+├── .claude/skills/hermetic-coordinator/SKILL.md  # TRACKED: created by `hermetic init` if missing (§3.1)
 └── .claude/worktrees/               # IGNORED: Claude Code's worktrees, one per workspace
     └── q0001/                       # sparse checkout on branch worktree-q0001 (§3.3)
         ├── …                        # the whole repository except .hermetic/, plus:
@@ -101,7 +102,12 @@ Initialises the research repo.
    before it existed), write only `.hermetic.yml` and say to commit it; otherwise fail
    ("already initialised").
 3. Create `.hermetic/`, `.hermetic/workspaces/`, `.hermetic/runs/` (with `.gitkeep` files).
-4. Write the default `.hermetic/CLAUDE.md.template` (§6.1) and `.hermetic.yml` (§2).
+4. Write the default `.hermetic/CLAUDE.md.template` (§6.1) and `.hermetic.yml` (§2), and,
+   unless the file already exists, the coordinator skill
+   `.claude/skills/hermetic-coordinator/SKILL.md` (added 2026-12-05 at the researcher's
+   request; copied from `src/hermetic/templates/coordinator-skill.md`, not rendered). It is a
+   Claude Code skill only the researcher invokes (`/hermetic-coordinator`): writing briefs,
+   `hermetic new`, starting agents, reviewing runs, recording accepted findings.
 5. Append `.claude/worktrees/`, `__marimo__/` and `.hermetic/workspaces/*/notebook.lock` to
    `.gitignore` if not already present.
 6. Do not commit. Print `Initialised hermetic in <repo>.` (preceded by `Created a git

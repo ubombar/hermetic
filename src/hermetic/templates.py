@@ -19,5 +19,9 @@ def claude_md_template() -> str:
     return load("CLAUDE.md.template")
 
 
+def coordinator_skill() -> str:
+    return load("coordinator-skill.md")
+
+
 def notebook(ws: str) -> str:
     return render(load("notebook.py.template"), {"QUESTION_ID": ws})

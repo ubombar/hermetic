@@ -171,7 +171,7 @@ The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
 
 | Command | What it does |
 |---|---|
-| `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and `.hermetic.yml` (the hermetic version), and ignore `.claude/worktrees/` and `__marimo__/`; runs `git init` if needed. Never commits. |
+| `hermetic init` | Create `.hermetic/` (template, workspaces, runs), `.hermetic.yml` (the hermetic version) and the `/hermetic-coordinator` Claude Code skill (if missing), and ignore `.claude/worktrees/` and `__marimo__/`; runs `git init` if needed. Never commits. |
 | `hermetic new TITLE [--parent ID]… < content` | Create the next workspace from the question title and its content on stdin (required), render its `CLAUDE.md` and notebook, commit. |
 | `hermetic agent ID [--name NAME]` | Prepare the workspace's worktree (only its own workspace visible, `workspace/` link) and start its Claude Code session there, with Remote Control. |
 | `hermetic agent ID --resume` | Continue the same session later. |
@@ -221,7 +221,7 @@ Both the brief (`.hermetic/CLAUDE.md.template`) and the conventions are yours to
 
 ## Status
 
-hermetic is **alpha** (v0.9.2) and built for one researcher's daily work: a single machine,
+hermetic is **alpha** (v0.9.3) and built for one researcher's daily work: a single machine,
 ClickHouse as the data source, Claude Code as the agent. It is not yet:
 
 - cleaning up `scratch_*` and `run_*` databases,

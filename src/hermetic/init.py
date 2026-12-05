@@ -8,12 +8,14 @@ from hermetic.nb import lock
 from hermetic.repo import Repo
 
 IGNORED = [".claude/worktrees/", "__marimo__/", lock.GITIGNORE]
+SKILL = Path(".claude") / "skills" / "hermetic-coordinator" / "SKILL.md"
 
 
 NEXT_STEPS = """\
 Next steps:
   1. Describe your project and data in CLAUDE.md at the repo root: every agent reads it.
   2. Commit:            git add -A && git commit -m "hermetic init"
+     (/hermetic-coordinator in Claude Code then helps with the steps below)
   3. Ask a question:    hermetic new "What is ...?" <<'EOF'
                         the details of the question
                         EOF
@@ -48,7 +50,16 @@ def init(cwd: Path) -> str:
     repo.template.write_text(templates.claude_md_template(), encoding="utf-8")
     repo.config.write_text(hermetic_yml(), encoding="utf-8")
     add_ignores(repo.root / ".gitignore")
+    add_skill(repo.root / SKILL)
     return f"{created}Initialised hermetic in {repo.root}.\n\n{NEXT_STEPS}"
+
+
+def add_skill(path: Path) -> None:
+    """The coordinator skill, unless the repository already has one at that path."""
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(templates.coordinator_skill(), encoding="utf-8")
 
 
 def add_ignores(gitignore: Path) -> None:
