@@ -96,7 +96,7 @@ export HERMETIC_CLICKHOUSE_PASSWORD=...
 Then, in your research folder (hermetic runs `git init` if it is not a git repository yet):
 
 ```bash
-hermetic init                        # creates .hermetic/ and .gitignore lines, prints next steps
+hermetic init                        # creates .hermetic/, hermetic.yml and .gitignore lines
 hermetic doctor                      # checks uv, marimo, claude and ClickHouse access
 $EDITOR CLAUDE.md                    # describe your project and data: every agent reads it
 git add -A && git commit -m "hermetic init"
@@ -160,7 +160,7 @@ The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
 
 | Command | What it does |
 |---|---|
-| `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and ignore `.claude/worktrees/` and `__marimo__/`; runs `git init` if needed. Never commits. |
+| `hermetic init` | Create `.hermetic/` (template, workspaces, runs) and `hermetic.yml` (the hermetic version), and ignore `.claude/worktrees/` and `__marimo__/`; runs `git init` if needed. Never commits. |
 | `hermetic new TITLE [--parent ID]… < content` | Create the next workspace from the question title and its content on stdin (required), render its `CLAUDE.md` and notebook, commit. |
 | `hermetic agent ID [--name NAME]` | Prepare the workspace's worktree (only its own workspace visible, `workspace/` link) and start its Claude Code session there, with Remote Control. |
 | `hermetic agent ID --resume` | Continue the same session later. |

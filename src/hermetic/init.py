@@ -1,8 +1,8 @@
-"""`hermetic init`: create .hermetic/ and the .gitignore lines (SPEC 3.1)."""
+"""`hermetic init`: create .hermetic/, hermetic.yml and the .gitignore lines (SPEC 3.1)."""
 
 from pathlib import Path
 
-from hermetic import git, templates
+from hermetic import __version__, git, templates
 from hermetic.errors import HermeticError
 from hermetic.repo import Repo
 
@@ -23,6 +23,13 @@ Next steps:
 See `hermetic help` for all commands."""
 
 
+def hermetic_yml() -> str:
+    return (
+        "# Written by `hermetic init`: the hermetic version this repository was set up with.\n"
+        f'hermetic_version: "{__version__}"\n'
+    )
+
+
 def init(cwd: Path) -> str:
     created = ""
     if not git.is_repo(cwd):
@@ -30,11 +37,15 @@ def init(cwd: Path) -> str:
         created = "Created a git repository. "
     repo = Repo.find(cwd)
     if repo.hermetic.exists():
-        raise HermeticError("already initialised: .hermetic/ exists")
+        if repo.config.exists():
+            raise HermeticError("already initialised: .hermetic/ exists")
+        repo.config.write_text(hermetic_yml(), encoding="utf-8")  # set up before hermetic.yml
+        return f"Already initialised; wrote hermetic.yml (hermetic {__version__}): commit it."
     for folder in (repo.workspaces, repo.runs):
         folder.mkdir(parents=True)
         (folder / ".gitkeep").touch()
     repo.template.write_text(templates.claude_md_template(), encoding="utf-8")
+    repo.config.write_text(hermetic_yml(), encoding="utf-8")
     add_ignores(repo.root / ".gitignore")
     return f"{created}Initialised hermetic in {repo.root}.\n\n{NEXT_STEPS}"
 
