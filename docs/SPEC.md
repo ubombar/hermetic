@@ -159,7 +159,7 @@ Without `--resume`:
    If a step fails, the worktree and branch are removed again.
 5. With `HERMETIC_QUESTION=<ID>` added to the environment, exec:
 ```bash
-claude -w <id> -n <session name> --rc -- "Read .hermetic/workspaces/<ID>/CLAUDE.md first, then begin."
+claude <permissions> -w <id> -n <session name> --rc -- "Read .hermetic/workspaces/<ID>/CLAUDE.md first, then begin."
 ```
 
 With `--resume`:
@@ -168,8 +168,10 @@ With `--resume`:
 3. With `HERMETIC_QUESTION=<ID>` in the environment, in directory `.claude/worktrees/<id>/`,
    exec:
 ```bash
-claude --continue --rc
+claude <permissions> --continue --rc
 ```
+
+`<permissions>` (added 2026-12-05 at the researcher's request, so the agent runs unattended): `--permission-mode auto --allowedTools Bash Edit Write NotebookEdit WebFetch WebSearch`.
 
 Session name (`-n`, changed 2026-12-05 at the researcher's request; the worktree is still
 `-w <id>`). It always starts with the ID:

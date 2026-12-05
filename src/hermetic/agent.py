@@ -23,6 +23,19 @@ class Launch:
 
 TITLE_LENGTH = 60
 
+# Agents run unattended: auto mode, with every tool allowed (researcher's request, 2026-12-05).
+PERMISSIONS = [
+    "--permission-mode",
+    "auto",
+    "--allowedTools",
+    "Bash",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+]
+
 
 def _check(name: str) -> str:
     name = name.strip()
@@ -72,7 +85,7 @@ def plan(
     if resume:
         if not worktree.is_dir():
             raise HermeticError(f"no worktree for {ws}, run without --resume")
-        return Launch(worktree, ["claude", "--continue", "--rc"], env, worktree, True)
+        return Launch(worktree, ["claude", *PERMISSIONS, "--continue", "--rc"], env, worktree, True)
     if not git.exists_in_head(repo.root, f".hermetic/workspaces/{ws}"):
         raise HermeticError(
             f"workspace {ws} is not in the current commit: create it with `hermetic new` "
@@ -94,7 +107,7 @@ def plan(
     text = claude_md.read_text(encoding="utf-8", errors="replace") if claude_md.is_file() else ""
     name = session_name(ws, name, text)
     message = f"Read .hermetic/workspaces/{ws}/CLAUDE.md first, then begin."
-    argv = ["claude", "-w", ws.lower(), "-n", name, "--rc", "--", message]
+    argv = ["claude", *PERMISSIONS, "-w", ws.lower(), "-n", name, "--rc", "--", message]
     return Launch(repo.root, argv, env, worktree, False)
 
 

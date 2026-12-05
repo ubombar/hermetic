@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from hermetic.agent import plan
+from hermetic.agent import PERMISSIONS, plan
 from hermetic.errors import HermeticError
 from hermetic.new import new
 
@@ -16,7 +16,7 @@ def test_agent_new_session_command(initialised: Path):
     launch = plan(initialised / ".hermetic", "q0001", False, {"PATH": "/bin", **CH})
     assert launch.cwd == initialised
     assert launch.argv == [
-        "claude", "-w", "q0001", "-n", "Q0001 · q", "--rc", "--",
+        "claude", *PERMISSIONS, "-w", "q0001", "-n", "Q0001 · q", "--rc", "--",
         "Read .hermetic/workspaces/Q0001/CLAUDE.md first, then begin.",
     ]  # fmt: skip
     assert launch.env == {"PATH": "/bin", **CH, "HERMETIC_QUESTION": "Q0001"}
@@ -35,7 +35,7 @@ def test_agent_existing_worktree_needs_resume(initialised: Path):
         plan(initialised, "Q0001", False, CH)
     launch = plan(initialised, "Q0001", True, CH)
     assert launch.cwd == initialised / ".claude/worktrees/q0001"
-    assert launch.argv == ["claude", "--continue", "--rc"]
+    assert launch.argv == ["claude", *PERMISSIONS, "--continue", "--rc"]
     assert launch.env["HERMETIC_QUESTION"] == "Q0001"
 
 
@@ -102,9 +102,10 @@ def test_agent_name_sets_only_the_session_name(initialised: Path):
     """SPEC 3.3 --name: -n changes, the worktree (-w) stays the lowercase ID."""
     new(initialised, [], "q", "c")
     launch = plan(initialised, "Q0001", False, CH, name="  100th prime  ")
-    assert launch.argv[:6] == ["claude", "-w", "q0001", "-n", "Q0001 · 100th prime", "--rc"]
+    k = len(PERMISSIONS)
+    assert launch.argv[k + 1 : k + 6] == ["-w", "q0001", "-n", "Q0001 · 100th prime", "--rc"]
     launch = plan(initialised, "Q0001", False, CH, name="q0001 primes")
-    assert launch.argv[4] == "q0001 primes"
+    assert launch.argv[k + 4] == "q0001 primes"
     for bad in ("", "-x", "two\nlines"):
         with pytest.raises(HermeticError, match="invalid session name"):
             plan(initialised, "Q0001", False, CH, name=bad)
@@ -124,7 +125,7 @@ def test_agent_name_sets_only_the_session_name(initialised: Path):
 def test_default_session_name_from_question(initialised: Path, title: str, expected: str):
     """SPEC 3.3: the default name starts with the ID, then the question title."""
     new(initialised, [], title, "# Question: not this one\n")
-    assert plan(initialised, "Q0001", False, CH).argv[4] == expected
+    assert plan(initialised, "Q0001", False, CH).argv[len(PERMISSIONS) + 4] == expected
 
 
 def test_default_session_name_with_edited_template(initialised: Path):
@@ -133,7 +134,7 @@ def test_default_session_name_with_edited_template(initialised: Path):
     (initialised / ".hermetic/CLAUDE.md.template").write_text("{{QUESTION_TITLE}}\n")
     sh(initialised, "git", "commit", "-qam", "custom template")
     new(initialised, [], "Title", "c")
-    assert plan(initialised, "Q0001", False, CH).argv[4] == "Q0001 · New Session"
+    assert plan(initialised, "Q0001", False, CH).argv[len(PERMISSIONS) + 4] == "Q0001 · New Session"
 
 
 def two_workspaces_with_a_run(repo: Path) -> None:
