@@ -13,7 +13,7 @@ __generated_with = "0.26.1"
 app = marimo.App(width="medium")
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _():
     # hermetic connection helper — do not remove.
     # Every query must go through `client` (or mo.sql(..., engine=client)) so it is tagged
@@ -51,7 +51,7 @@ def _():
     return DB, OUT, QUESTION, RUN, client, mo
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(DB, QUESTION, RUN, mo):
     mo.md(
         f"""
