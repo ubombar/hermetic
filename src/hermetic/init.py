@@ -1,4 +1,4 @@
-"""`hermetic init`: create .hermetic/, hermetic.yml and the .gitignore lines (SPEC 3.1)."""
+"""`hermetic init`: create .hermetic/, .hermetic.yml and the .gitignore lines (SPEC 3.1)."""
 
 from pathlib import Path
 
@@ -39,8 +39,8 @@ def init(cwd: Path) -> str:
     if repo.hermetic.exists():
         if repo.config.exists():
             raise HermeticError("already initialised: .hermetic/ exists")
-        repo.config.write_text(hermetic_yml(), encoding="utf-8")  # set up before hermetic.yml
-        return f"Already initialised; wrote hermetic.yml (hermetic {__version__}): commit it."
+        repo.config.write_text(hermetic_yml(), encoding="utf-8")  # set up before .hermetic.yml
+        return f"Already initialised; wrote .hermetic.yml (hermetic {__version__}): commit it."
     for folder in (repo.workspaces, repo.runs):
         folder.mkdir(parents=True)
         (folder / ".gitkeep").touch()

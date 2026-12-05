@@ -42,7 +42,7 @@ class Repo:
 
     @property
     def config(self) -> Path:
-        return self.root / "hermetic.yml"
+        return self.root / ".hermetic.yml"
 
     @property
     def template(self) -> Path:

@@ -42,7 +42,7 @@ hermetic is used inside an existing git repository (the "research repo").
 ```
 <repo>/
 ├── .gitignore                       # hermetic init adds:  .claude/worktrees/  and  __marimo__/
-├── hermetic.yml                     # TRACKED: the hermetic version the repo was set up with
+├── .hermetic.yml                    # TRACKED: the hermetic version the repo was set up with
 ├── .hermetic/                       # TRACKED in git
 │   ├── CLAUDE.md.template           # created by `hermetic init`, user may edit it
 │   ├── workspaces/
@@ -69,7 +69,7 @@ hermetic is used inside an existing git repository (the "research repo").
 - `.claude/worktrees/` must be ignored, otherwise `git status` is never clean in the main
   checkout and `hermetic run` would always refuse.
 - `__marimo__/` (marimo's cache) must be ignored for the same reason.
-- `hermetic.yml` (added 2026-12-05 at the researcher's request) records the hermetic version
+- `.hermetic.yml` (added 2026-12-05 at the researcher's request) records the hermetic version
   that set the repository up: `hermetic_version: "0.8.1"`. hermetic writes it but does not read
   it yet; it is not a configuration file.
 
@@ -96,11 +96,11 @@ Initialises the research repo.
 
 1. If not inside a git repository, run `git init` in the current directory (changed
    2026-12-05 at the researcher's request; it used to fail).
-2. If `.hermetic/` already exists: when `hermetic.yml` is missing (a repository set up
-   before it existed), write only `hermetic.yml` and say to commit it; otherwise fail
+2. If `.hermetic/` already exists: when `.hermetic.yml` is missing (a repository set up
+   before it existed), write only `.hermetic.yml` and say to commit it; otherwise fail
    ("already initialised").
 3. Create `.hermetic/`, `.hermetic/workspaces/`, `.hermetic/runs/` (with `.gitkeep` files).
-4. Write the default `.hermetic/CLAUDE.md.template` (§6.1) and `hermetic.yml` (§2).
+4. Write the default `.hermetic/CLAUDE.md.template` (§6.1) and `.hermetic.yml` (§2).
 5. Append `.claude/worktrees/` and `__marimo__/` to `.gitignore` if not already present.
 6. Do not commit. Print `Initialised hermetic in <repo>.` (preceded by `Created a git
    repository.` after step 1's `git init`), then the next steps: describe the project in the

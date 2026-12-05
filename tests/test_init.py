@@ -17,7 +17,7 @@ def test_init_creates_layout_and_gitignore(git_repo: Path):
     assert (h / "workspaces" / ".gitkeep").is_file()
     assert (h / "runs" / ".gitkeep").is_file()
     assert "{{QUESTION_ID}}" in (h / "CLAUDE.md.template").read_text()
-    assert (git_repo / "hermetic.yml").read_text().endswith(f'hermetic_version: "{__version__}"\n')
+    assert (git_repo / ".hermetic.yml").read_text().endswith(f'hermetic_version: "{__version__}"\n')
     lines = (git_repo / ".gitignore").read_text().splitlines()
     assert ".claude/worktrees/" in lines and "__marimo__/" in lines
 
@@ -29,13 +29,13 @@ def test_second_init_fails(git_repo: Path):
 
 
 def test_init_adds_hermetic_yml_to_an_older_repository(git_repo: Path):
-    """SPEC 3.1: a repository set up before hermetic.yml existed only gets that file."""
+    """SPEC 3.1: a repository set up before .hermetic.yml existed only gets that file."""
     init(git_repo)
-    (git_repo / "hermetic.yml").unlink()
+    (git_repo / ".hermetic.yml").unlink()
     assert init(git_repo) == (
-        f"Already initialised; wrote hermetic.yml (hermetic {__version__}): commit it."
+        f"Already initialised; wrote .hermetic.yml (hermetic {__version__}): commit it."
     )
-    assert (git_repo / "hermetic.yml").is_file()
+    assert (git_repo / ".hermetic.yml").is_file()
 
 
 def test_init_outside_git_runs_git_init(tmp_path: Path):
