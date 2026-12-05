@@ -4,9 +4,10 @@ from pathlib import Path
 
 from hermetic import __version__, git, templates
 from hermetic.errors import HermeticError
+from hermetic.nb import lock
 from hermetic.repo import Repo
 
-IGNORED = [".claude/worktrees/", "__marimo__/"]
+IGNORED = [".claude/worktrees/", "__marimo__/", lock.GITIGNORE]
 
 
 NEXT_STEPS = """\

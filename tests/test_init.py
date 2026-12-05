@@ -20,6 +20,7 @@ def test_init_creates_layout_and_gitignore(git_repo: Path):
     assert (git_repo / ".hermetic.yml").read_text().endswith(f'hermetic_version: "{__version__}"\n')
     lines = (git_repo / ".gitignore").read_text().splitlines()
     assert ".claude/worktrees/" in lines and "__marimo__/" in lines
+    assert ".hermetic/workspaces/*/notebook.lock" in lines  # SPEC 3.1 step 5, 3.4
 
 
 def test_second_init_fails(git_repo: Path):
@@ -51,6 +52,9 @@ def test_add_ignores_appends_only_missing(tmp_path: Path):
     path = tmp_path / ".gitignore"
     path.write_text("node_modules/\n__marimo__/")
     add_ignores(path)
-    assert path.read_text() == "node_modules/\n__marimo__/\n.claude/worktrees/\n"
+    expected = (
+        "node_modules/\n__marimo__/\n.claude/worktrees/\n.hermetic/workspaces/*/notebook.lock\n"
+    )
+    assert path.read_text() == expected
     add_ignores(path)
-    assert path.read_text() == "node_modules/\n__marimo__/\n.claude/worktrees/\n"
+    assert path.read_text() == expected

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from hermetic import git
 from hermetic.errors import HermeticError
-from hermetic.explore import own_server
+from hermetic.nb import lock
 from hermetic.repo import Repo, workspace_id
 
 
@@ -32,11 +32,10 @@ def finish(cwd: Path, ws: str) -> Finished:
     ws = workspace_id(ws)
     repo = Repo.find(cwd)
     repo.require_notebook(ws)
-    server = own_server(repo.root, ws)
-    if server is not None:
+    if lock.read(repo.workspace(ws)) is not None:
         raise HermeticError(
-            f"the explore server for {ws} is still running: stop it with "
-            "`hermetic explore --stop`, then run `hermetic finish` again"
+            f"the notebook of {ws} is still running: stop it with `hermetic nb stop`, "
+            "then run `hermetic finish` again"
         )
     if git.dirty_paths(repo.root):
         raise HermeticError(

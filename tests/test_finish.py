@@ -1,22 +1,25 @@
 """SPEC 3.7: `hermetic finish`, the agent's handover (run.json files written by hand here)."""
 
+import dataclasses
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from conftest import commit_all, sh
 
-from hermetic import explore, git
+from hermetic import git
 from hermetic.agent import prepare
 from hermetic.errors import HermeticError
 from hermetic.finish import finish
+from hermetic.nb import lock
 from hermetic.new import new
 
 
 @pytest.fixture
-def worktree(initialised: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(explore.tempfile, "gettempdir", lambda: str(tmp_path / "tmp"))
+def worktree(initialised: Path) -> Path:
     new(initialised, [], "q", "c")
     path = initialised / ".claude/worktrees/q0001"
     prepare(initialised, "Q0001", path)
@@ -71,13 +74,26 @@ def test_finish_needs_a_successful_run_of_the_current_notebook(worktree: Path):
         finish(worktree, "Q0001")
 
 
-def test_finish_refuses_while_exploring(worktree: Path):
+def test_finish_refuses_while_the_notebook_runs(worktree: Path):
+    """SPEC 3.7 step 2: a live notebook.lock in this checkout stops the handover; a stale
+    one (its process is gone) does not."""
     add_run(worktree, "r0001", "2026-12-05T10:00:00Z")
-    (Path(explore.tempfile.gettempdir()) / "hermetic/Q0001").mkdir(parents=True)
-    explore.write_server(
-        "Q0001", {"pid": os.getpid(), "git_common_dir": str(git.common_dir(worktree))}
-    )
-    with pytest.raises(
-        HermeticError, match="still running: stop it with `hermetic explore --stop`"
-    ):
+    workspace = worktree / ".hermetic/workspaces/Q0001"
+    record = lock.Lock(
+        question="Q0001", url="http://localhost:1?access_token=t", notebook_id="nb",
+        pid=os.getpid(), port=1, notebook=str(workspace / "notebook.py"),
+        checkout=str(worktree), out="/tmp/out", started_at="2026-12-05T10:00:00Z",
+        hermetic_version="test",
+    )  # fmt: skip
+    lock.write(workspace, record)
+    assert not git.dirty_paths(worktree)  # the lock is ignored (SPEC 3.1)
+    with pytest.raises(HermeticError, match="still running: stop it with `hermetic nb stop`"):
         finish(worktree, "Q0001")
+    lock.write(workspace, dataclasses.replace(record, pid=dead_pid()))
+    assert finish(worktree, "Q0001").ref == "Q0001/r0001"
+
+
+def dead_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
