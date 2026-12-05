@@ -306,6 +306,190 @@ def nb_check(ws: str | None) -> None:
         sys.exit(1)
 
 
+def question_option(command):
+    return click.option(
+        "-q", "--question", "ws", metavar="ID", help="Question (left out in an agent worktree)."
+    )(command)
+
+
+def timeout_option(command):
+    return click.option(
+        "--timeout",
+        type=float,
+        default=600,
+        show_default=True,
+        help="Seconds before the running cell is interrupted.",
+    )(command)
+
+
+def kind_options(command):
+    command = click.option("--md", is_flag=True, help="A markdown cell (mo.md).")(command)
+    command = click.option(
+        "--as", "as_", metavar="NAME", default="_df", help="With --sql: the result's name."
+    )(command)
+    return click.option("--sql", is_flag=True, help="A SQL cell (mo.sql through client).")(command)
+
+
+def cell_kind(sql: bool, md: bool, as_: str) -> str:
+    if sql and md:
+        raise HermeticError("give --sql or --md, not both")
+    if as_ != "_df" and not sql:
+        raise HermeticError("--as only applies to --sql cells")
+    return "sql" if sql else "md" if md else "python"
+
+
+def stdin_code(command: str) -> str:
+    code = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    if not code.strip():
+        raise HermeticError(f"give the code on stdin, e.g. hermetic nb {command} <<'PY' … PY")
+    return code
+
+
+def finish_cell(text: str, code: int) -> None:
+    click.echo(text)
+    if code:
+        sys.exit(code)
+
+
+@nb.command("list")
+@question_option
+def nb_list(ws: str | None) -> None:
+    """The cells in order: ID, status, kind, first line, names defined."""
+    ws = resolve("nb list", ws)
+    from hermetic.nb import cells
+
+    finish_cell(*cells.list_cells(kernel_lock(ws)))
+
+
+@nb.command("show")
+@click.argument("cell_id", metavar="CELL")
+@question_option
+def nb_show(cell_id: str, ws: str | None) -> None:
+    """One cell's code and last result, without running it."""
+    ws = resolve("nb show", ws)
+    from hermetic.nb import cells
+
+    finish_cell(*cells.show(kernel_lock(ws), cell_id))
+
+
+@nb.command("eval")
+@question_option
+@timeout_option
+def nb_eval(ws: str | None, timeout: float) -> None:
+    """Run Python (stdin) against the notebook's variables, without creating a cell.
+
+    Prints the value of the last expression and stdout/stderr. Nothing is saved.
+    """
+    ws = resolve("nb eval", ws)
+    from hermetic.nb import cells
+
+    finish_cell(*cells.eval_(kernel_lock(ws), stdin_code("eval"), timeout=timeout))
+
+
+@nb.command("append")
+@kind_options
+@question_option
+@timeout_option
+def nb_append(sql: bool, as_: str, md: bool, ws: str | None, timeout: float) -> None:
+    """Add a cell (code on stdin) at the end, run it, print its result.
+
+    \b
+    hermetic nb append <<'PY'
+    df = client.query_df("SELECT ...")
+    df
+    PY
+    """
+    kind = cell_kind(sql, md, as_)
+    ws = resolve("nb append", ws)
+    from hermetic.nb import cells
+
+    code = stdin_code("append")
+    finish_cell(*cells.append(kernel_lock(ws), code, kind=kind, as_=as_, timeout=timeout))
+
+
+@nb.command("insert")
+@click.option("--after", metavar="CELL", help="Put the new cell after this one.")
+@click.option("--before", metavar="CELL", help="Put the new cell before this one.")
+@kind_options
+@question_option
+@timeout_option
+def nb_insert(
+    after: str | None,
+    before: str | None,
+    sql: bool,
+    as_: str,
+    md: bool,
+    ws: str | None,
+    timeout: float,
+) -> None:
+    """Add a cell (code on stdin) at a position, run it, print its result."""
+    kind = cell_kind(sql, md, as_)
+    if (after is None) == (before is None):
+        raise HermeticError("give exactly one of --after CELL or --before CELL")
+    ws = resolve("nb insert", ws)
+    from hermetic.nb import cells
+
+    code = stdin_code("insert --after CELL")
+    finish_cell(
+        *cells.insert(
+            kernel_lock(ws), code, after=after, before=before, kind=kind, as_=as_, timeout=timeout
+        )
+    )
+
+
+@nb.command("replace")
+@click.argument("cell_id", metavar="CELL")
+@kind_options
+@question_option
+@timeout_option
+def nb_replace(cell_id: str, sql: bool, as_: str, md: bool, ws: str | None, timeout: float) -> None:
+    """Replace a cell's code (stdin), rerun it, print its result."""
+    kind = cell_kind(sql, md, as_)
+    ws = resolve("nb replace", ws)
+    from hermetic.nb import cells
+
+    code = stdin_code("replace CELL")
+    finish_cell(*cells.replace(kernel_lock(ws), cell_id, code, kind=kind, as_=as_, timeout=timeout))
+
+
+@nb.command("move")
+@click.argument("cell_id", metavar="CELL")
+@click.option("--after", metavar="CELL", help="Move it after this cell.")
+@click.option("--before", metavar="CELL", help="Move it before this cell.")
+@question_option
+def nb_move(cell_id: str, after: str | None, before: str | None, ws: str | None) -> None:
+    """Move a cell."""
+    if (after is None) == (before is None):
+        raise HermeticError("give exactly one of --after CELL or --before CELL")
+    ws = resolve("nb move", ws)
+    from hermetic.nb import cells
+
+    finish_cell(*cells.move(kernel_lock(ws), cell_id, after=after, before=before))
+
+
+@nb.command("rm")
+@click.argument("cell_id", metavar="CELL")
+@question_option
+def nb_rm(cell_id: str, ws: str | None) -> None:
+    """Delete a cell."""
+    ws = resolve("nb rm", ws)
+    from hermetic.nb import cells
+
+    finish_cell(*cells.rm(kernel_lock(ws), cell_id))
+
+
+@nb.command("rerun")
+@click.argument("cell_id", metavar="CELL")
+@question_option
+@timeout_option
+def nb_rerun(cell_id: str, ws: str | None, timeout: float) -> None:
+    """Run a cell again and print its result."""
+    ws = resolve("nb rerun", ws)
+    from hermetic.nb import cells
+
+    finish_cell(*cells.rerun(kernel_lock(ws), cell_id, timeout=timeout))
+
+
 @nb.group("dep", cls=NbGroup)
 def nb_dep() -> None:
     """The notebook's dependencies."""

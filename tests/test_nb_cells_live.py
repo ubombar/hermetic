@@ -17,8 +17,8 @@ import pytest
 
 from hermetic import MARIMO
 from hermetic.errors import HermeticError
-from hermetic.explore import free_port, ws_attach
 from hermetic.nb import cells, kernel
+from hermetic.nb.lifecycle import free_port, ws_attach
 from hermetic.nb.lock import Lock
 
 pytestmark = pytest.mark.skipif(

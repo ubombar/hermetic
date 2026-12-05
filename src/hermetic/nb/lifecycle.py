@@ -218,11 +218,12 @@ def ws_url(url: str) -> str:
     return f"ws://{parts.netloc}/ws?session_id={session}&access_token={token}"
 
 
-def ws_attach(url: str, timeout: float = 120) -> None:
+def ws_attach(url: str, timeout: float = 120, connect_within: float = 30) -> None:
     """Connect once to the marimo server so it creates the notebook session, then disconnect.
 
     Uses marimo's internal `/ws` endpoint (pinned marimo version). Waits for the `ready`
-    event; the session survives the disconnect.
+    event; the session survives the disconnect. marimo can print its URL a moment before it
+    accepts connections, so a refused connection is retried for `connect_within` seconds.
     """
 
     async def attach() -> None:
@@ -232,12 +233,19 @@ def ws_attach(url: str, timeout: float = 120) -> None:
                     if isinstance(message, str) and '"event":"ready"' in message.replace(" ", ""):
                         return
 
-    try:
-        asyncio.run(attach())
-    except TimeoutError as exc:
-        raise HermeticError("marimo did not finish creating the notebook session") from exc
-    except (OSError, websockets.WebSocketException) as exc:
-        raise HermeticError(f"cannot attach to the marimo server: {exc}") from exc
+    deadline = time.monotonic() + connect_within
+    while True:
+        try:
+            asyncio.run(attach())
+            return
+        except TimeoutError as exc:
+            raise HermeticError("marimo did not finish creating the notebook session") from exc
+        except OSError as exc:
+            if time.monotonic() >= deadline:
+                raise HermeticError(f"cannot attach to the marimo server: {exc}") from exc
+            time.sleep(0.5)
+        except websockets.WebSocketException as exc:
+            raise HermeticError(f"cannot attach to the marimo server: {exc}") from exc
 
 
 def notebook_id(listing: str, notebook: Path) -> str | None:

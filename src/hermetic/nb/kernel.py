@@ -1,4 +1,4 @@
-"""Talking to a running notebook kernel through `marimo pair execute` (SPEC 3.10).
+"""Talking to a running notebook kernel through `marimo pair execute` (SPEC 3.4).
 
 Verified with marimo 0.26.1 (DECISIONS 2026-12-05, "nb foundation"):
 

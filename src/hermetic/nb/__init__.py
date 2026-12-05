@@ -1,4 +1,4 @@
-"""`hermetic nb`: the live notebook of a workspace (SPEC 3.10).
+"""`hermetic nb`: the live notebook of a workspace (SPEC 3.4).
 
 Shared foundation, used by every `nb` command:
 

@@ -199,10 +199,13 @@ Notes (verified, see §7):
 
 ### 3.4 `hermetic nb …`: the live notebook
 
-**Proposed 2026-12-05 at the researcher's request, pending review.** Replaces
-`hermetic explore` and `hermetic open`. Everything the agent does in its notebook goes through
-these commands; it never calls marimo itself. Inside an agent's worktree the ID is left out
-(§3.9); elsewhere every `nb` command takes the ID first (`hermetic nb start Q0001`).
+Added 2026-12-05 at the researcher's request (v0.9.0). Replaces `hermetic explore` and
+`hermetic open`. Everything the agent does in its notebook goes through these commands; it
+never calls marimo itself. Inside an agent's worktree the ID is left out (§3.9); elsewhere
+`start`, `stop`, `open` and `check` take it as their argument (`hermetic nb start Q0001`) and
+the other commands as `-q ID` (`hermetic nb list -q Q0001`). `stop`, `open` and the cell
+commands find the kernel in whichever checkout holds its live lock, so the human can reach an
+agent's notebook from the main checkout.
 
 #### The kernel and its lock
 
@@ -247,7 +250,8 @@ these commands; it never calls marimo itself. Inside an agent's worktree the ID 
   `mo.md(r"""<text>""")`. Text containing `"""` is refused for both.
 - Every cell is created and replaced with `hide_code=True`; there is no option to show code.
 - Positions 1 and 2 (the connection cell and the title cell, §6.2) are fixed: they cannot be
-  replaced, moved or removed, and nothing can be inserted before position 3.
+  replaced, moved or removed, and no new or moved cell may end up at position 1 or 2 (it may
+  become position 3). They can be rerun.
 - A command that runs a cell makes two `pair execute` calls: the first changes and runs
   (marimo applies the change and waits for the run), the second reads the result, because a
   call only sees outputs from before it started (§7).
@@ -272,7 +276,7 @@ XOeZ ok · TVaT error
 
 - Status: `ok` (marimo's `idle` without errors), `error`, `interrupted`, `stale`, or marimo's
   other names.
-- Output: tables as text (up to 20 rows of the page marimo sends, with the total), markdown and
+- Output: tables as text (the first page marimo sends, 10 rows, at most 20, with the total), markdown and
   HTML as text, images saved under `<out>/cells/` with the path shown, anything else by MIME
   type and size. stdout and stderr per cell, `── error ──` with marimo's errors; long texts
   are cut at 4000 characters.
@@ -335,7 +339,7 @@ uvx marimo@0.26.1 export html --sandbox .hermetic/workspaces/<ID>/notebook.py \
 
 ### 3.6 `hermetic ps [-a]`
 
-**Proposed 2026-12-05 at the researcher's request, pending review.** A table of questions, like
+Added 2026-12-05 at the researcher's request (v0.9.0). A table of questions, like
 `docker ps`, for the human or a coordinator; refused inside an agent's worktree.
 
 | Column | From |
@@ -382,7 +386,7 @@ session), or the repository root has a `workspace` link to `.hermetic/workspaces
 repository root is `.claude/worktrees/<id>`. There:
 
 - `nb …` (all of it), `run` and `finish` work for that workspace only, and the ID is left out
-  (proposed with §3.4, pending review; it was `explore`, `run`, `finish`);
+  (since v0.9.0; it was `explore`, `run`, `finish`);
 - every other command (`init`, `new`, `agent`, `ps`, `doctor`), or an allowed one with another
   ID, fails with a message written for the agent: what is not available, that only
   `hermetic nb …`, `hermetic run` and `hermetic finish` work here, and to finish its work in
@@ -601,7 +605,7 @@ Build a test script (`tests/e2e.sh` or pytest) that runs against a local ClickHo
    committing and merging), the refusals inside it (§3.9) and `hermetic finish`.
 10. `hermetic agent` is tested manually (it needs Claude Code); document the manual check in
    `docs/DEVELOPMENT.md`.
-11. `hermetic nb` (proposed, §3.4) is tested against a real headless marimo server when
+11. `hermetic nb` (§3.4) is tested against a real headless marimo server when
    `HERMETIC_LIVE_MARIMO=1` (`tests/test_nb_live.py`): start, every cell command, the result
    block, timeouts, `stop`; `nb check` and `nb dep add` too. Unit tests cover the lock, the
    result block and `ps` without a server.

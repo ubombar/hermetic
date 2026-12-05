@@ -42,7 +42,10 @@ Exploration stays fast and messy. Results stay honest.
   Remote Control on.
 - 🙈 **The agent sees only its own question.** Its worktree is your repository without
   `.hermetic/`, plus a `workspace/` link to its own folder: no other questions, no other
-  runs. Inside it, only `explore`, `run` and `finish` work.
+  runs. Inside it, only `nb …`, `run` and `finish` work.
+- 📓 **One command per notebook step.** `hermetic nb append <<'PY' … PY` adds a cell, runs it
+  and prints its result as text: tables, markdown, errors, the cells that reran. The agent
+  never touches marimo's internals, every cell's code is hidden, and long cells time out.
 - 🔁 **Hand over, review, resume.** The agent ends with `hermetic finish`; you merge its
   branch, or resume it with more to do and it finishes again.
 - 🔍 **Provenance from the database itself.** Every query is tagged with
@@ -55,9 +58,9 @@ Exploration stays fast and messy. Results stay honest.
 - 🧹 **Scratch vs. official.** Exploring writes to `scratch_q0001` and a temp folder, so the
   repository stays clean. Runs refuse to start on uncommitted changes, unless you
   `--force` it, and then the dirty paths are recorded.
-- 👀 **Watch the agent work.** `hermetic open Q0001` opens the live notebook the agent is
-  editing in your browser.
-- 🪶 **Small and boring on purpose.** Plain git, plain files, about 1,200 lines of Python.
+- 👀 **Watch the agents work.** `hermetic ps` lists every question and its state, like
+  `docker ps`; `hermetic nb open Q0001` opens the live notebook an agent is editing.
+- 🪶 **Small and boring on purpose.** Plain git, plain files, about 2,600 lines of Python.
   No server, no database of its own, no lock-in: everything hermetic writes is a folder in
   your repo.
 
@@ -67,7 +70,7 @@ Exploration stays fast and messy. Results stay honest.
 flowchart LR
     Q["question<br/>(title + stdin)"] -->|hermetic new| W["workspace Q0001<br/>CLAUDE.md + notebook.py<br/>(committed)"]
     W -->|hermetic agent| A["Claude Code session<br/>worktree-q0001"]
-    A -->|hermetic explore| E["live marimo notebook<br/>scratch_q0001"]
+    A -->|hermetic nb start / append / replace| E["live marimo notebook<br/>scratch_q0001"]
     E -->|agent commits| C["committed notebook"]
     C -->|hermetic run| R["run Q0001/r7f3a2<br/>report.html · artifacts/ · run.json<br/>read-only"]
     R -->|hermetic finish| F["handed over"]
@@ -109,9 +112,17 @@ hermetic agent Q0001                 # session "Q0001 · What is the 100th prime
 ```
 
 The agent works in `workspace/` (its own worktree, where the rest of `.hermetic/` is not
-visible): it explores in the notebook, commits, runs `hermetic run`, commits the run, calls
-`hermetic finish` and reports back with the run reference. You review it, then either merge
-or ask for more:
+visible): it starts its notebook (`hermetic nb start`), builds it cell by cell
+(`hermetic nb append`, `replace`, …), checks it (`hermetic nb check`), commits, runs
+`hermetic run`, commits the run, calls `hermetic finish` and reports back with the run
+reference. Meanwhile you can watch:
+
+```bash
+hermetic ps                                  # every active question and its state
+hermetic nb open Q0001                       # the agent's live notebook in your browser
+```
+
+Then you review the run, and either merge or ask for more:
 
 ```bash
 git merge worktree-q0001                     # take the work into main
@@ -164,16 +175,24 @@ The full schema is in [SPEC §5](docs/SPEC.md#5-runjson).
 | `hermetic new TITLE [--parent ID]… < content` | Create the next workspace from the question title and its content on stdin (required), render its `CLAUDE.md` and notebook, commit. |
 | `hermetic agent ID [--name NAME]` | Prepare the workspace's worktree (only its own workspace visible, `workspace/` link) and start its Claude Code session there, with Remote Control. |
 | `hermetic agent ID --resume` | Continue the same session later. |
-| `hermetic explore [ID]` | Run a live, headless marimo session on the notebook for the agent (scratch database). |
-| `hermetic open ID [--print]` | Open the notebook the agent is exploring in your browser. |
+| `hermetic ps [-a]` | Every active question (worktree or running notebook): title, state (new, working, finished, merged), notebook, latest run. `-a` lists all. |
+| `hermetic nb start` / `stop` | Start the question's notebook kernel in the background (runs every cell, prints the URL) / stop it (the notebook is always saved). |
+| `hermetic nb open [--print]` | Open the running notebook in your browser, from the main checkout or the agent's worktree. |
+| `hermetic nb list` / `show CELL` | The cells (ID, status, kind, first line, names) / one cell's code and last result. |
+| `hermetic nb append` / `insert --after CELL` / `replace CELL` `< code` | Add or replace a cell (Python; `--sql [--as NAME]`; `--md`), run it, print its result. |
+| `hermetic nb move` / `rm` / `rerun CELL` | Move, delete, run again. |
+| `hermetic nb eval < code` | Look at the notebook's variables without creating a cell. |
+| `hermetic nb check` | Run the saved notebook top to bottom in a clean sandbox; `ok` or the failing cells. |
+| `hermetic nb dep add NAME…` | Install packages and pin them in the notebook's header. |
 | `hermetic run [ID] [--force]` | The official run: execute the committed notebook, record `run.json`, make the run read-only. Checks the query log first; a run that fails is still recorded, with the stage and error. |
 | `hermetic doctor` | Check git, uv, marimo, claude and ClickHouse (login, query log, writing a database) before starting agents; reports every problem at once. |
-| `hermetic explore [ID] --status` / `--stop` | Show or stop the running explore server (the notebook is saved). |
-| `hermetic finish [ID]` | The agent hands over: checks everything is committed and the latest run matches the notebook, commits `hermetic: finish ID`. |
+| `hermetic finish [ID]` | The agent hands over: checks the notebook is stopped, everything is committed and the latest run matches the notebook, commits `hermetic: finish ID`. |
 | `hermetic help [COMMAND]` | The workflow overview, or one command's details. |
 
-Inside an agent's worktree the ID can be left out, and every other command refuses with a
-message that tells the agent what to do instead.
+`nb` commands take the question as `ID` (start, stop, open, check) or `-q ID` (the rest);
+inside an agent's worktree it is left out, and every other command refuses with a message
+that tells the agent what to do instead. A command that runs a cell exits 0 when the cell
+is `ok`, 1 when it failed, 2 when hermetic itself failed.
 
 ## The notebook contract
 
@@ -202,7 +221,7 @@ Both the brief (`.hermetic/CLAUDE.md.template`) and the conventions are yours to
 
 ## Status
 
-hermetic is **alpha** (v0.8.2) and built for one researcher's daily work: a single machine,
+hermetic is **alpha** (v0.9.0) and built for one researcher's daily work: a single machine,
 ClickHouse as the data source, Claude Code as the agent. It is not yet:
 
 - cleaning up `scratch_*` and `run_*` databases,

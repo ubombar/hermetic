@@ -16,12 +16,8 @@ import pytest
 
 from hermetic import MARIMO, templates
 from hermetic.nb import check, deps
+from hermetic.nb.lifecycle import free_port, ws_attach
 from hermetic.nb.lock import Lock
-
-try:  # stream A moves these out of `explore`
-    from hermetic.nb.lifecycle import free_port, ws_attach
-except ImportError:
-    from hermetic.explore import free_port, ws_attach
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("HERMETIC_LIVE_MARIMO") != "1", reason="set HERMETIC_LIVE_MARIMO=1"

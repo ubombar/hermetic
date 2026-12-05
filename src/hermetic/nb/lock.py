@@ -1,4 +1,4 @@
-"""`notebook.lock`: the record of a running notebook kernel (SPEC 3.10).
+"""`notebook.lock`: the record of a running notebook kernel (SPEC 3.4).
 
 The lock lives next to the notebook, `.hermetic/workspaces/<ID>/notebook.lock`, in whichever
 checkout started the kernel (the main checkout or an agent's worktree). It is ignored by git

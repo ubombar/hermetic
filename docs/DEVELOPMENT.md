@@ -9,7 +9,8 @@ The specification is [`SPEC.md`](SPEC.md); decisions made while implementing it 
 | Path | What |
 |---|---|
 | `src/hermetic/cli.py` | click entry point; the only module that prints |
-| `src/hermetic/{init,new,agent,explore,open,run}.py` | one module per command |
+| `src/hermetic/{init,new,agent,run,finish,doctor,ps}.py` | one module per command |
+| `src/hermetic/nb/` | `hermetic nb`: `lock`, `kernel`, `result` (shared), `lifecycle` (start/stop/open), `cells`, `check`, `deps` |
 | `src/hermetic/{git,clickhouse,repo,templates,errors}.py` | git CLI, ClickHouse calls, `.hermetic/` layout and IDs, template rendering, errors |
 | `src/hermetic/templates/` | default `CLAUDE.md.template` and `notebook.py.template` (package data) |
 | `tests/` | unit tests per module, `test_e2e.py` for SPEC §9 |
@@ -36,7 +37,14 @@ docker rm -f hermetic-ch
 
 Without `HERMETIC_CLICKHOUSE_USER` the end-to-end tests are skipped.
 
-## Manual check: `hermetic agent` and `hermetic explore` (SPEC §9.9)
+The `hermetic nb` tests that need a real marimo server (SPEC §9.11; no ClickHouse, the
+connection check is replaced) run only when asked, and take about two minutes:
+
+```bash
+HERMETIC_LIVE_MARIMO=1 uv run pytest -m "not e2e"
+```
+
+## Manual check: `hermetic agent` and `hermetic nb` (SPEC §9.10)
 
 These need Claude Code and a live marimo server, so they are checked by hand. Use a throwaway
 repo and the ClickHouse variables above. Keep it out of `/tmp`: there Claude Code loads
@@ -52,20 +60,20 @@ echo "Use system.numbers." | hermetic new "Count the rows up to 1000"   # Q0001
 `query log read` is `FAIL` and the command exits 1). It leaves the database `hermetic_doctor`
 behind, empty.
 
-`hermetic explore`, from the repo root (or a worktree):
+`hermetic nb`, from the repo root, with ClickHouse (the live tests cover the rest without it):
 
-1. `hermetic explore Q0001` prints `URL`, `Notebook` (`nb-…`), `Database: scratch_q0001`, the
-   artifacts folder, the `pair execute` command and `Ready.`, then keeps running.
-2. In another terminal: `uvx marimo@0.26.1 pair list` shows the notebook with that ID.
-3. If your marimo config has `auto_instantiate = false`, run the cells first (code mode `ctx.run_cell`). Then `echo 'print(client.command("SELECT currentDatabase()"))' | uvx marimo@0.26.1 pair execute --notebook <NB_ID> --file -`
-   prints `scratch_q0001`.
-4. `git status --porcelain` is empty (nothing written into the repo).
-5. `hermetic open Q0001` opens the same URL in the browser.
-6. `hermetic explore Q0001 --status` prints the same URL, notebook ID and the PID.
-7. `hermetic explore Q0001 --stop` prints `Stopped. Notebook saved: 2 cells in …`; the first
-   terminal's command has exited, `pair list` no longer shows the notebook, no `marimo`
-   process is left (`pgrep -f marimo`), and `hermetic open Q0001` says no explore server is
-   running. Ctrl-C in the first terminal does the same.
+1. `hermetic nb start Q0001` returns after the first start (the sandbox is built once), with
+   `URL`, `Notebook`, `Database: scratch_q0001`, `Artifacts`, `Cells: 2 (0 not ok)` and
+   `Ready.`; a second `nb start Q0001` says it is already running.
+2. `echo 'client.command("SELECT currentDatabase()")' | hermetic nb eval -q Q0001` prints
+   `scratch_q0001`.
+3. `printf 'SELECT number FROM system.numbers LIMIT 50' | hermetic nb append --sql --as nums -q Q0001`
+   prints a table of 10 rows with `(50 rows in total, 10 shown)`.
+4. `git status --porcelain` is empty (the lock is ignored); `hermetic ps` shows Q0001 with its
+   notebook running.
+5. `hermetic nb open Q0001` opens the notebook in the browser, with the new SQL cell.
+6. `hermetic nb stop Q0001` prints `Stopped. Notebook saved: 3 cells.`; no `marimo` process
+   is left (`pgrep -f marimo`), and `hermetic nb list -q Q0001` says it is not running.
 
 `hermetic agent`:
 
@@ -79,7 +87,8 @@ folder, and it refuses to start without a terminal to ask in.
    `echo $HERMETIC_QUESTION` in the session's shell prints `Q0001`.
 3. The agent's view: in the session, `ls -A` shows the repo, `workspace` and a `.hermetic/`
    that contains only `workspaces/Q0001`; `ls workspace/` shows `CLAUDE.md` and
-   `notebook.py`; `hermetic new x <<< y` is refused with the message for the agent.
+   `notebook.py`; `hermetic new x <<< y` is refused with the message for the agent, and
+   `hermetic nb start` (no ID) starts its own notebook.
 4. Quit Claude Code. `hermetic agent Q0001` now fails with "worktree for Q0001 already exists,
    use --resume".
 5. `hermetic agent Q0001 --resume` continues the same conversation, with the same name.

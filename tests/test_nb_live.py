@@ -1,4 +1,4 @@
-"""SPEC 3.10: the `nb` foundation against a real headless marimo 0.26.1 server.
+"""SPEC 3.4: the `nb` foundation against a real headless marimo 0.26.1 server.
 
 Slow (starts a sandboxed server), so it runs only with HERMETIC_LIVE_MARIMO=1. It is the
 contract the `nb` commands are built on: create and run in one call, read in the next,

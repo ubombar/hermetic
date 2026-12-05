@@ -1,4 +1,4 @@
-"""SPEC 3.10: the `nb` foundation (lock, kernel protocol, result block), without a server.
+"""SPEC 3.4: the `nb` foundation (lock, kernel protocol, result block), without a server.
 
 Samples are shaped like what marimo 0.26.1 returned in the verification of 2026-12-05.
 """

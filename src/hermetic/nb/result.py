@@ -1,4 +1,4 @@
-"""The text block the agent reads after a cell runs (SPEC 3.10, "Result block").
+"""The text block the agent reads after a cell runs (SPEC 3.4, "Result block").
 
 ```
 cell FjMc · ok

@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Bombar
     given-names: Ufuk
-version: 0.8.2
+version: 0.9.0
 date-released: 2026-12-05
 license: MIT
 repository-code: "https://github.com/ubombar/hermetic"
