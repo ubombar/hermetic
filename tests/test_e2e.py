@@ -126,11 +126,11 @@ def test_definition_of_done(git_repo: Path, ch):
     second = hermetic(repo, "new", "Second", "--parent", "Q0001", stdin="c\n")
     assert second.stdout.strip() == "Q0002"
     q2 = (repo / ".hermetic/workspaces/Q0002/CLAUDE.md").read_text()
-    assert "derived from the work on Q0001:" in q2
+    assert "derived from the work on Q0001.\n" in q2
     third = hermetic(repo, "new", "Third", "--parent", "Q0001", "--parent", "Q0002", stdin="c\n")
     assert third.stdout.strip() == "Q0003"
     q3 = (repo / ".hermetic/workspaces/Q0003/CLAUDE.md").read_text()
-    assert "derived from the work on Q0001 and Q0002:" in q3
+    assert "derived from the work on Q0001 and Q0002.\n" in q3
 
     # 5. Replace Q0001's notebook with the test notebook; commit.
     notebook = repo / ".hermetic/workspaces/Q0001/notebook.py"

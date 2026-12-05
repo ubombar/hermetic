@@ -79,7 +79,7 @@ def plan(
     repo = Repo.find(cwd)
     if repo.in_claude_worktree:
         raise HermeticError("inside a .claude/worktrees/ checkout: run `hermetic agent` from main")
-    Connection.from_env(env)  # fail now, not when the agent first calls `hermetic explore`
+    Connection.from_env(env)  # fail now, not when the agent first calls `hermetic nb start`
     worktree = repo.worktree(ws)
     env = {**env, "HERMETIC_QUESTION": ws}
     if resume:

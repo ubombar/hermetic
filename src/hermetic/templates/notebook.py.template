@@ -31,7 +31,7 @@ def _():
     RUN = os.environ.get("HERMETIC_RUN", "explore")
     DB = os.environ.get("HERMETIC_DB", f"scratch_{QUESTION.lower()}")
     OUT = pathlib.Path(
-        os.environ.get("HERMETIC_OUT", pathlib.Path(tempfile.gettempdir()) / "hermetic" / QUESTION / "explore")
+        os.environ.get("HERMETIC_OUT", pathlib.Path(tempfile.gettempdir()) / "hermetic" / QUESTION / "nb")
     )
     OUT.mkdir(parents=True, exist_ok=True)
 

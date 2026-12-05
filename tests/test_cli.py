@@ -26,7 +26,12 @@ def invoke(cwd: Path, *args: str, env: dict[str, str] | None = None):
     old = Path.cwd()
     os.chdir(cwd)
     try:
-        env = {"HERMETIC_QUESTION": "", "HERMETIC_CLICKHOUSE_PORT": "x", **(env or {})}
+        env = {
+            "HERMETIC_QUESTION": "",
+            "HERMETIC_CLICKHOUSE_USER": "u",  # so the bad port, not a missing user, is reported
+            "HERMETIC_CLICKHOUSE_PORT": "x",
+            **(env or {}),
+        }
         return CliRunner().invoke(main, list(args), env=env, prog_name="hermetic")
     finally:
         os.chdir(old)
@@ -42,11 +47,21 @@ def test_agent_question_signals(initialised: Path, worktree: Path):
 
 
 @pytest.mark.parametrize(
-    "args", [["new", "t"], ["init"], ["agent", "Q0002"], ["open", "Q0001"], ["run", "Q0002"]]
+    ("args", "code"),
+    [
+        (["new", "t"], 1),
+        (["init"], 1),
+        (["agent", "Q0002"], 1),
+        (["ps"], 1),
+        (["doctor"], 1),
+        (["run", "Q0002"], 1),
+        (["nb", "open", "Q0002"], 2),  # nb: hermetic's own refusals exit 2 (SPEC 3.4)
+    ],
 )
-def test_other_commands_steer_the_agent(worktree: Path, args: list[str]):
+def test_other_commands_steer_the_agent(worktree: Path, args: list[str], code: int):
+    """SPEC 3.9: only nb, run and finish, for the worktree's own question."""
     result = invoke(worktree, *args)
-    assert result.exit_code == 1
+    assert result.exit_code == code
     assert result.output.startswith("error: `hermetic ")
     assert (
         "is not available inside the agent worktree of Q0001. If you are the research"
@@ -71,7 +86,8 @@ def test_own_commands_take_the_id_from_the_worktree(worktree: Path, initialised:
 def test_help(initialised: Path):
     overview = invoke(initialised, "help")
     assert overview.exit_code == 0 and "How it works:" in overview.output
-    assert "hermetic explore → commit → hermetic run → commit → hermetic finish" in overview.output
+    assert "hermetic nb start → nb append/replace … → nb check → commit" in overview.output
+    assert "→ hermetic run → commit → hermetic finish" in overview.output
     assert invoke(initialised, "--help").output == overview.output
     details = invoke(initialised, "help", "finish")
     assert "Usage: hermetic finish [OPTIONS] [ID]" in details.output
