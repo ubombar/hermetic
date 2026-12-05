@@ -1,6 +1,6 @@
 [project]
 name = "hermetic"
-version = "0.9.0"
+version = "0.9.1"
 description = "Traceable research with AI agents: Claude Code workspaces and reproducible marimo runs on ClickHouse."
 readme = "README.md"
 license = "MIT"
